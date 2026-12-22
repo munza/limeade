@@ -25,8 +25,8 @@ mod window {
     use tokio::sync::watch;
 
     use crate::common::{
-        Fake, UNNAMED, container, containers, error, lines, open, reading, resource, scroll_down,
-        snapshot, tools,
+        Fake, UNNAMED, container, containers, error, known_project, lines, open, reading, resource,
+        scroll_down, snapshot, tools,
     };
 
     struct Opened<'a> {
@@ -1681,6 +1681,46 @@ mod window {
             ]
         );
         assert!(!app.shows("Remove 3") && !app.shows("Select all"));
+    }
+
+    #[gpui_kit::test]
+    fn a_cleaned_up_project_leaves_the_list(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("archive");
+        app.click("Clean up");
+        app.click("Clean up container archive / web");
+        app.click("Clean up container shop / admin");
+        app.click("Remove 2…");
+        app.click("Remove 2");
+        // Docker did not tell yet, and forgetting it now would not last.
+        assert!(!asked(&app).contains(&"forget archive".to_owned()));
+        let mut left = containers();
+        left.retain(|one| one.name != "archive-web-1");
+        app.show(left.clone());
+        assert!(asked(&app).contains(&"forget archive".to_owned()));
+        assert!(!app.shows("archive"));
+        assert_eq!(app.here(), Place::List(Filter::All));
+        left.retain(|one| one.name != "shop-admin-1");
+        app.show(left);
+        assert!(app.shows("shop"), "it has more containers");
+        assert!(!asked(&app).contains(&"forget shop".to_owned()));
+    }
+
+    #[gpui_kit::test]
+    fn cleanup_clears_projects_that_are_empty(cx: &mut TestAppContext) {
+        let fake = Fake::default();
+        for name in ["old-shop", "older-shop"] {
+            fake.known.borrow_mut().push(known_project(name));
+        }
+        let mut app = Opened::with(fake, Saved::default(), None, cx);
+        assert!(app.shows("old-shop") && app.shows("older-shop"));
+        app.click("Clean up");
+        assert!(!app.shows("Clean up project shop"), "it has containers");
+        app.click("Clean up project old-shop");
+        app.click("Remove 1…");
+        app.click("Remove 1");
+        assert_eq!(asked(&app), ["forget old-shop"]);
+        assert!(!app.shows("old-shop") && app.shows("older-shop"));
     }
 
     #[gpui_kit::test]

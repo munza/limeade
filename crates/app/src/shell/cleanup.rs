@@ -1,8 +1,8 @@
 //! Removes what is not used, in all projects at once: only what was ticked, and only after a plan.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use engine::{Action, Confirmed, EngineError, Outcome, Plan, ResourceKind};
+use engine::{Action, Confirmed, EngineError, Outcome, Plan, ResourceKind, Target};
 use futures_util::future;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -23,12 +23,19 @@ use super::{
 use crate::{
     layout::sized,
     nav::{Filter, Place},
+    source::Answer,
     theme::Tokens,
+    tree,
     widgets::{button, link, tick_box},
 };
 
-/// Containers, or one of the other kinds.
-type Kind = Option<ResourceKind>;
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Resource(ResourceKind),
+    Container,
+    /// One without containers. It only leaves the list.
+    Project,
+}
 
 pub(super) struct Cleanup {
     /// As they were on opening, so that nothing moves under the pointer.
@@ -77,6 +84,24 @@ impl Cleanup {
         ticked.map(|(_, id)| id.clone()).collect()
     }
 
+    /// Nothing is deleted with these, so there is nothing for the engine to look up.
+    fn plan_projects(&self, names: &[String]) -> Answer<Plan> {
+        let groups = self.groups.iter();
+        let lines = groups.filter(|group| group.kind == Kind::Project);
+        let lines = lines.flat_map(|group| &group.lines);
+        let items = lines.filter(|line| names.contains(&line.id));
+        let items = items.map(|line| Target {
+            id: line.id.clone(),
+            name: line.name.clone(),
+        });
+        Box::pin(future::ready(Ok(Plan {
+            items: items.collect(),
+            warnings: vec![],
+            token: String::new(),
+            type_name: None,
+        })))
+    }
+
     fn tick(&mut self, group: Option<Kind>, on: bool) {
         for one in &self.groups {
             if group.is_some_and(|kind| kind != one.kind) {
@@ -95,7 +120,19 @@ impl Cleanup {
 }
 
 fn word(kind: Kind) -> &'static str {
-    kind.map_or("container", ResourceKind::word)
+    match kind {
+        Kind::Resource(kind) => kind.word(),
+        Kind::Container => "container",
+        Kind::Project => "project",
+    }
+}
+
+fn title(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Resource(kind) => section_name(Some(kind)),
+        Kind::Container => section_name(None),
+        Kind::Project => "Empty projects",
+    }
 }
 
 /// Such as "2 containers, 1 image".
@@ -117,7 +154,7 @@ impl Shell {
             size: None,
         });
         let containers = Group {
-            kind: None,
+            kind: Kind::Container,
             lines: stopped.collect(),
         };
         let resources = KINDS.into_iter().map(|kind| {
@@ -129,11 +166,25 @@ impl Shell {
                 size: one.size,
             });
             Group {
-                kind: Some(kind),
+                kind: Kind::Resource(kind),
                 lines: lines.collect(),
             }
         });
-        let groups = std::iter::once(containers).chain(resources);
+        let empty = self.projects.iter();
+        let empty = empty.filter(|project| self.can_be_forgotten(project));
+        let empty = empty.filter_map(|project| {
+            Some(Line {
+                id: project.name.clone()?,
+                name: tree::label(project).to_owned(),
+                note: "no containers".into(),
+                size: None,
+            })
+        });
+        let empty = Group {
+            kind: Kind::Project,
+            lines: empty.collect(),
+        };
+        let groups = [containers, empty].into_iter().chain(resources);
         groups.filter(|group| !group.lines.is_empty()).collect()
     }
 
@@ -190,14 +241,16 @@ impl Shell {
         cleanup.changed = false;
         // Containers go last: a network says that its stopped containers need it, and without
         // those the plan would not be true anymore.
-        let kinds = KINDS.map(Some).into_iter().chain([None]);
+        let kinds = KINDS.map(Kind::Resource).into_iter();
+        let kinds = kinds.chain([Kind::Container, Kind::Project]);
         let chosen = kinds.map(|kind| (kind, cleanup.ticked_in(kind)));
         let chosen: Vec<_> = chosen.filter(|(_, ids)| !ids.is_empty()).collect();
         let backend = &self.source.backend;
         let kinds: Vec<_> = chosen.iter().map(|(kind, _)| *kind).collect();
         let plans = chosen.into_iter().map(|(kind, ids)| match kind {
-            Some(kind) => backend.plan_resources(kind, ids),
-            None => backend.plan_removal(ids),
+            Kind::Resource(kind) => backend.plan_resources(kind, ids),
+            Kind::Container => backend.plan_removal(ids),
+            Kind::Project => cleanup.plan_projects(&ids),
         });
         let plans = future::try_join_all(plans.collect::<Vec<_>>());
         cx.spawn(async move |this, cx| {
@@ -235,6 +288,12 @@ impl Shell {
         let Step::Confirm(plans) = std::mem::replace(&mut cleanup.step, Step::Removing) else {
             return;
         };
+        // Once the containers are gone, nothing says anymore whose they were.
+        let containers = self.snapshot.containers.iter();
+        let owners: BTreeMap<_, _> = containers
+            .filter_map(|one| Some((one.id.clone(), one.project.clone()?)))
+            .collect();
+        let profile = self.snapshot.profile.clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut done: Vec<(Kind, Vec<Outcome>)> = Vec::new();
             let mut changed = Vec::new();
@@ -244,8 +303,11 @@ impl Shell {
                 let answer = this.update(cx, |this, _| {
                     let backend = &this.source.backend;
                     match kind {
-                        Some(kind) => backend.remove_resources(kind, ids, plan.token, None),
-                        None => backend.remove(ids, plan.token),
+                        Kind::Resource(kind) => {
+                            backend.remove_resources(kind, ids, plan.token, None)
+                        }
+                        Kind::Container => backend.remove(ids, plan.token),
+                        Kind::Project => this.forget_all(plan.items),
                     }
                 });
                 let Ok(answer) = answer else { return };
@@ -256,6 +318,17 @@ impl Shell {
                 }
             }
             let shown = this.update_in(cx, |this, window, cx| {
+                for (kind, outcomes) in &done {
+                    let gone = outcomes.iter().filter(|outcome| outcome.result.is_ok());
+                    for id in gone.map(|outcome| &outcome.target.id) {
+                        match (kind, owners.get(id)) {
+                            (Kind::Project, _) => this.forgotten(&profile, id, cx),
+                            (Kind::Container, Some(owner)) => this.leaves(&profile, owner, id),
+                            _ => {}
+                        }
+                    }
+                }
+                this.forget_leaving(cx);
                 this.cleaned(&done, changed, &failed, window, cx);
             });
             if shown.is_err() {
@@ -486,7 +559,7 @@ impl Shell {
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
         let kind = group.kind;
-        let name = section_name(kind);
+        let name = title(kind);
         let ticked = cleanup.ticked_in(kind).len();
         let on = match ticked {
             0 => Toggled::False,
@@ -519,9 +592,9 @@ impl Shell {
     }
 
     fn cleanup_size(&self, kind: Kind, line: &Line) -> Option<u64> {
-        let known = kind.filter(|kind| *kind == ResourceKind::Volume);
-        line.size
-            .or_else(|| known.and_then(|_| self.volume_size(&line.id)))
+        let is_volume = kind == Kind::Resource(ResourceKind::Volume);
+        let known = is_volume.then(|| self.volume_size(&line.id)).flatten();
+        line.size.or(known)
     }
 
     fn render_cleanup_line(
@@ -563,7 +636,7 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(kind.is_some(), |name| {
+                    .when(matches!(kind, Kind::Resource(_)), |name| {
                         name.font_family(tokens.mono_font.clone())
                             .text_size(tokens.mono_size)
                     })
@@ -610,11 +683,7 @@ fn render_plans(plans: &[(Kind, Plan)], changed: bool, tokens: &Tokens) -> Vec<A
         let names = names.map(|item| div().truncate().child(item.name.clone()));
         div()
             .pb(px(8.))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(section_name(*kind)),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title(*kind)))
             .child(
                 div()
                     .pl(px(10.))
@@ -636,13 +705,20 @@ fn render_plans(plans: &[(Kind, Plan)], changed: bool, tokens: &Tokens) -> Vec<A
             .into_any_element(),
     );
     let has = |wanted: Kind| plans.iter().any(|(kind, _)| *kind == wanted);
-    let text = if has(Some(ResourceKind::Volume)) {
+    let text = if has(Kind::Resource(ResourceKind::Volume)) {
         "What is in these volumes is deleted. It cannot be brought back."
-    } else if has(None) {
+    } else if has(Kind::Container) {
         "The volumes of these containers stay. Nothing here can be brought back as it was."
-    } else {
+    } else if plans.iter().any(|(kind, _)| *kind != Kind::Project) {
         "Images have to be pulled or built again to use them."
+    } else {
+        ""
     };
-    body.push(div().text_color(tokens.ink2).child(text).into_any_element());
+    let projects = "The projects only leave this list. Their Compose files stay, and a project is \
+                    back once it runs again.";
+    let texts = [text, if has(Kind::Project) { projects } else { "" }];
+    for text in texts.into_iter().filter(|text| !text.is_empty()) {
+        body.push(div().text_color(tokens.ink2).child(text).into_any_element());
+    }
     body
 }

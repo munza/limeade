@@ -60,3 +60,4 @@ Volume sizes come only from `/system/df`. It can take many seconds, so list firs
 - Changing `rebuildable` needs a new start of the app.
 - A click on a row opens its details at the right, as for a container. `↩` opens them first, and then follows **Used by**.
 - **Clean up**, at the right of the tab bar, lists what can go in bulk in all projects, and stopped containers. Nothing is ticked at first. It uses the plans of the engine, one per kind, so rules 4 and 5 hold there too: a volume that may hold data is only counted, with a link to the list. The CLI has the same with `--removable` and `rm`.
+- A project whose last container was cleaned up leaves the list, unlike one that went down with **Compose down**. Projects without containers have a group of their own in **Clean up**. They are only forgotten: nothing is deleted.

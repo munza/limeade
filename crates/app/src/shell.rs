@@ -321,6 +321,7 @@ impl Shell {
         self.sum_projects();
         if self.is_connected() {
             self.read_known(cx);
+            self.forget_leaving(cx);
         }
         self.settle();
         self.names = list::names(&self.snapshot.containers);

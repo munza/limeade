@@ -1,14 +1,15 @@
 //! Brings a Compose project up and down, with its output, and opens shells.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     future::ready,
 };
 
 use engine::{
-    Cancel, ComposeEnd, ComposeProgress, ComposeRun, Container, ContainerState, DownConfirmed,
-    EngineError, ErrorCode, KnownProject, Plan, Project, Target,
+    Cancel, ComposeEnd, ComposeProgress, ComposeRun, Confirmed, Container, ContainerState,
+    DownConfirmed, EngineError, ErrorCode, KnownProject, Outcome, Plan, Project, Target,
 };
+use futures_util::future;
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role,
@@ -53,6 +54,8 @@ pub(super) struct Compose {
     told: bool,
     /// Those that go on, and those that ended and were not closed.
     runs: BTreeMap<Key, Run>,
+    /// Projects whose containers were cleaned up, by ID. They leave the list with the last one.
+    leaving: BTreeMap<Key, BTreeSet<String>>,
 }
 
 struct Run {
@@ -336,22 +339,13 @@ impl Shell {
     }
 
     pub(super) fn forget_project(&self, project: &str, cx: &mut Context<'_, Self>) {
-        let (key, name) = (self.key(project), project.to_owned());
+        let (profile, name) = (self.snapshot.profile.clone(), project.to_owned());
         let answer = self.source.backend.forget_project(project);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let shown = this.update(cx, |this, cx| {
                 match answer {
-                    Ok(()) => {
-                        this.compose.runs.remove(&key);
-                        this.compose.known.1.retain(|known| known.name != name);
-                        this.sum_projects();
-                        let gone = Filter::Project(name);
-                        if this.snapshot.profile == key.0 && this.nav.open().filter == gone {
-                            this.go(this.list_place(Filter::All), cx);
-                        }
-                        this.refresh(cx);
-                    }
+                    Ok(()) => this.forgotten(&profile, &name, cx),
                     Err(error) => this.notice = Some(error.to_string()),
                 }
                 cx.notify();
@@ -361,6 +355,72 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// The engine forgot it, and now the window does.
+    pub(super) fn forgotten(&mut self, profile: &str, name: &str, cx: &mut Context<'_, Self>) {
+        self.compose
+            .runs
+            .remove(&(profile.to_owned(), name.to_owned()));
+        if self.compose.known.0 == profile {
+            self.compose.known.1.retain(|known| known.name != name);
+        }
+        self.sum_projects();
+        if self.snapshot.profile == profile {
+            if self.nav.open().filter == Filter::Project(name.to_owned()) {
+                self.go(self.list_place(Filter::All), cx);
+            }
+            // An answer that is still on its way can have it.
+            self.read_known(cx);
+        }
+        self.refresh(cx);
+    }
+
+    pub(super) fn forget_all(&self, projects: Vec<Target>) -> Answer<Confirmed> {
+        let backend = &self.source.backend;
+        let answers = projects.into_iter().map(|target| {
+            let answer = backend.forget_project(&target.id);
+            async move {
+                let result = answer.await;
+                Outcome { target, result }
+            }
+        });
+        let all = future::join_all(answers.collect::<Vec<_>>());
+        Box::pin(async move { Ok(Confirmed::Done(all.await)) })
+    }
+
+    /// A cleaned up project is not one to bring up again, as one that is down would be.
+    pub(super) fn leaves(&mut self, profile: &str, project: &str, container: &str) {
+        let key = (profile.to_owned(), project.to_owned());
+        let gone = self.compose.leaving.entry(key).or_default();
+        gone.insert(container.to_owned());
+    }
+
+    /// Forgets those of which the last container is gone from the list. Before that, reading the
+    /// list would only bring them back.
+    pub(super) fn forget_leaving(&mut self, cx: &mut Context<'_, Self>) {
+        let mut empty = Vec::new();
+        let snapshot = &self.snapshot;
+        self.compose.leaving.retain(|(profile, name), gone| {
+            if *profile != snapshot.profile {
+                return false;
+            }
+            let all = snapshot.containers.iter();
+            let mut left = all
+                .filter(|one| one.project.as_ref() == Some(name))
+                .peekable();
+            if left.peek().is_none() {
+                empty.push(name.clone());
+                return false;
+            }
+            // Others stay, or it runs again.
+            left.all(|one| gone.contains(&one.id))
+        });
+        for name in empty {
+            if self.known(&name).is_some() {
+                self.forget_project(&name, cx);
+            }
+        }
     }
 
     pub(super) fn ask_down(
