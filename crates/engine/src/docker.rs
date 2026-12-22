@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
+    pin::pin,
     time::Duration,
 };
 
@@ -12,19 +13,27 @@ use bollard::{
         ContainerSummaryStateEnum, EventMessage, EventMessageTypeEnum, MountPoint, PortSummary,
         PortSummaryTypeEnum,
     },
-    query_parameters::{ListContainersOptionsBuilder, LogsOptionsBuilder},
+    query_parameters::{
+        ListContainersOptionsBuilder, ListVolumesOptions, LogsOptionsBuilder,
+        RemoveContainerOptionsBuilder, WaitContainerOptionsBuilder,
+    },
 };
 use futures_util::{Stream, StreamExt, stream};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     Compose, Container, ContainerDetails, ContainerState, EngineError, ErrorCode, Health,
-    LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, Secret, Variable, logs::LineBuffer,
+    LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, Secret, Target, Variable,
+    logs::LineBuffer,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const LOGS_TIMEOUT: Duration = Duration::from_secs(30);
+const ACTION_TIMEOUT: Duration = Duration::from_secs(60);
+/// Docker's own, for a container that sets none.
+const DEFAULT_STOP_TIME: Duration = Duration::from_secs(10);
+const STOP_MARGIN: Duration = Duration::from_secs(5);
 /// Upper limit for bollard's own timeout. Ours are shorter.
 const CLIENT_TIMEOUT_SECS: u64 = 120;
 const PARALLEL_INSPECTS: usize = 16;
@@ -141,6 +150,102 @@ impl Connection {
                 .filter(|name| !name.is_empty()),
             restart_count: inspected.restart_count.unwrap_or(0),
         })
+    }
+
+    pub(crate) async fn start(&self, target: &Target) -> Result<(), EngineError> {
+        let start = self.docker.start_container(&target.id, None);
+        act(ACTION_TIMEOUT, start)
+            .await
+            .map(|_| ())
+            .map_err(|problem| problem.into_error(&target.name, "did not start"))
+    }
+
+    pub(crate) async fn restart(&self, target: &Target) -> Result<(), EngineError> {
+        let limit = self.stop_limit(&target.id).await + ACTION_TIMEOUT;
+        let docker = self.docker.clone().with_timeout(limit * 2);
+        act(limit, docker.restart_container(&target.id, None))
+            .await
+            .map_err(|problem| problem.into_error(&target.name, "did not restart"))
+    }
+
+    /// Gives the container its own time to end, which Docker keeps to.
+    pub(crate) async fn stop(&self, target: &Target) -> Result<(), EngineError> {
+        let limit = self.stop_limit(&target.id).await;
+        let docker = self.docker.clone().with_timeout(limit * 2);
+        act(limit, docker.stop_container(&target.id, None))
+            .await
+            .map(|_| ())
+            .map_err(|problem| problem.into_error(&target.name, "did not stop"))
+    }
+
+    /// Docker answers before the container has ended, so this waits for that.
+    pub(crate) async fn kill(&self, target: &Target) -> Result<(), EngineError> {
+        let into_error = |problem: Problem| problem.into_error(&target.name, "did not stop");
+        act(ACTION_TIMEOUT, self.docker.kill_container(&target.id, None))
+            .await
+            .map_err(into_error)?;
+        match self.exit_within(target, DEFAULT_STOP_TIME).await {
+            Some(_) => Ok(()),
+            None => Err(into_error(Problem::TooLong(DEFAULT_STOP_TIME))),
+        }
+    }
+
+    /// Never with `force`, and never with its volumes.
+    pub(crate) async fn remove(&self, target: &Target) -> Result<(), EngineError> {
+        let options = RemoveContainerOptionsBuilder::new()
+            .v(false)
+            .force(false)
+            .build();
+        let remove = self.docker.remove_container(&target.id, Some(options));
+        act(ACTION_TIMEOUT, remove)
+            .await
+            .map_err(|problem| problem.into_error(&target.name, "was not removed"))
+    }
+
+    /// The exit code, if the container ends within this time.
+    pub(crate) async fn exit_within(&self, target: &Target, time: Duration) -> Option<i64> {
+        let options = WaitContainerOptionsBuilder::new()
+            .condition("not-running")
+            .build();
+        let mut exits = pin!(self.docker.wait_container(&target.id, Some(options)));
+        match tokio::time::timeout(time, exits.next()).await {
+            Ok(Some(Ok(exit))) => Some(exit.status_code),
+            Ok(Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. }))) => {
+                Some(code)
+            }
+            // Still running, or not known. The next list tells.
+            _ => None,
+        }
+    }
+
+    /// How long a stop may take: the container's own time, and some for Docker.
+    async fn stop_limit(&self, id: &str) -> Duration {
+        let inspect = self.docker.inspect_container(id, None);
+        let own = match tokio::time::timeout(LIST_TIMEOUT, inspect).await {
+            Ok(Ok(inspected)) => inspected.config.and_then(|config| config.stop_timeout),
+            _ => None,
+        };
+        // Negative means forever, which is too long to say nothing.
+        let own = own.map_or(DEFAULT_STOP_TIME, |seconds| {
+            u64::try_from(seconds).map_or(ACTION_TIMEOUT, Duration::from_secs)
+        });
+        own + STOP_MARGIN
+    }
+
+    /// The volumes that Docker made because nobody named one.
+    pub(crate) async fn unnamed_volumes(&self) -> Result<HashSet<String>, EngineError> {
+        let list = self.docker.list_volumes(None::<ListVolumesOptions>);
+        let answer = tokio::time::timeout(LIST_TIMEOUT, list)
+            .await
+            .map_err(|_elapsed| no_answer(LIST_TIMEOUT))?
+            .map_err(|error| failed("The volumes could not be read", &error))?;
+        Ok(answer
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|volume| is_unnamed(&volume.name, &volume.labels))
+            .map(|volume| volume.name)
+            .collect())
     }
 
     pub(crate) async fn logs(
@@ -281,6 +386,100 @@ pub(crate) fn change(event: &EventMessage) -> Option<Change<'_>> {
         EventMessageTypeEnum::NETWORK => Some(Change::Other),
         _ => None,
     }
+}
+
+/// Docker before version 23 did not label them, but gave them a name of 64 hex digits too.
+fn is_unnamed(name: &str, labels: &HashMap<String, String>) -> bool {
+    labels.contains_key("com.docker.volume.anonymous")
+        || (name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// Why an action did not work.
+enum Problem {
+    TooLong(Duration),
+    Docker(bollard::errors::Error),
+}
+
+async fn act<T>(
+    limit: Duration,
+    action: impl Future<Output = Result<T, bollard::errors::Error>>,
+) -> Result<T, Problem> {
+    match tokio::time::timeout(limit, action).await {
+        Ok(result) => result.map_err(Problem::Docker),
+        Err(_elapsed) => Err(Problem::TooLong(limit)),
+    }
+}
+
+impl Problem {
+    fn into_error(self, name: &str, what: &str) -> EngineError {
+        let error = match self {
+            Self::TooLong(limit) => {
+                return EngineError::new(ErrorCode::TimedOut, format!("{name} {what}"))
+                    .cause(format!("No result after {} s", limit.as_secs()))
+                    .fix("Look at its log, or end it with a force stop");
+            }
+            Self::Docker(error) => error,
+        };
+        match &error {
+            bollard::errors::Error::DockerResponseServerError {
+                status_code,
+                message,
+            } => {
+                // A missing network is also a 404.
+                if *status_code == 404 && message.contains("No such container") {
+                    return EngineError::no_longer_exists();
+                }
+                let (cause, fix) = known_cause(message);
+                let error = EngineError::new(ErrorCode::StartFailed, format!("{name} {what}"))
+                    .cause(cause)
+                    .raw(message);
+                match fix {
+                    Some(fix) => error.fix(fix),
+                    None => error,
+                }
+            }
+            _ => EngineError::new(ErrorCode::DockerFailed, format!("{name} {what}"))
+                .cause(error.to_string()),
+        }
+    }
+}
+
+/// Docker's message in plain words, for the cases people meet.
+fn known_cause(message: &str) -> (String, Option<&'static str>) {
+    let has = |part: &str| message.contains(part);
+    if has("port is already allocated") || has("address already in use") {
+        let cause = match port_in(message) {
+            Some(port) => format!("Port {port} is already in use"),
+            None => "A port it needs is already in use".into(),
+        };
+        return (cause, Some("Stop what uses the port, then start it again"));
+    }
+    if has("No such image") {
+        let fix = "Build or pull the image, then create the container again";
+        return ("Its image is missing".into(), Some(fix));
+    }
+    if has("bind source path does not exist")
+        || (has("error mounting") && has("no such file or directory"))
+    {
+        let fix = "Put the folder back, or create the container again";
+        return ("A folder it mounts is missing".into(), Some(fix));
+    }
+    if has("network") && has("not found") {
+        let fix = "Create the container again, for example with Compose up";
+        return ("Its network is missing".into(), Some(fix));
+    }
+    (message.trim().to_owned(), None)
+}
+
+/// The port in texts such as `Bind for 0.0.0.0:5432 failed`.
+fn port_in(message: &str) -> Option<u16> {
+    let start = ["Bind for ", "listen tcp ", "listen tcp4 ", "listen udp "]
+        .iter()
+        .find_map(|before| message.split_once(before))?
+        .1;
+    let address = start.split([' ', ',']).next()?;
+    let port = address.trim_end_matches(':').rsplit(':').next()?;
+    port.parse().ok()
 }
 
 fn failed(what: &str, error: &bollard::errors::Error) -> EngineError {
@@ -446,5 +645,33 @@ fn mount(mount: MountPoint) -> Mount {
         source: mount.source.unwrap_or_default(),
         destination: mount.destination.unwrap_or_default(),
         writable: mount.rw.unwrap_or(true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_causes_are_in_plain_words() {
+        let cause = |message: &str| known_cause(message).0;
+        assert_eq!(
+            cause(
+                "failed to set up container networking: driver failed programming external \
+                 connectivity on endpoint a (b): Bind for 0.0.0.0:5432 failed: port is already \
+                 allocated"
+            ),
+            "Port 5432 is already in use"
+        );
+        assert_eq!(
+            cause("listen tcp4 127.0.0.1:80: bind: address already in use"),
+            "Port 80 is already in use"
+        );
+        assert_eq!(
+            cause("bind: address already in use"),
+            "A port it needs is already in use"
+        );
+        assert_eq!(cause("network abc not found"), "Its network is missing");
+        assert_eq!(cause("something else\n"), "something else");
     }
 }

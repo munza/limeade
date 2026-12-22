@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 
-/// See and check what runs in Colima.
+/// See, check and change what runs in Colima.
 ///
 /// Containers are named by their name, by project/service, or by the start of their ID.
 #[derive(Debug, Parser)]
@@ -54,6 +54,25 @@ pub(crate) enum Command {
         #[arg(long, value_parser = duration)]
         since: Option<Duration>,
     },
+    /// Start stopped containers
+    Start(Which),
+    /// Stop running containers, giving each the time it asks for
+    Stop(Which),
+    /// Restart running containers
+    Restart(Which),
+    /// End containers at once. For one that did not stop
+    Kill(Which),
+    /// Remove stopped containers. Their volumes always stay
+    ///
+    /// Asks first. Without a terminal or with --json it changes nothing, and gives a token for
+    /// --confirm.
+    Rm {
+        #[command(flatten)]
+        which: Which,
+        /// Do what an earlier call showed, if it is still the same
+        #[arg(long, value_name = "TOKEN")]
+        confirm: Option<String>,
+    },
     /// Wait until a container is running, healthy or exited
     Wait {
         container: String,
@@ -63,6 +82,16 @@ pub(crate) enum Command {
         #[arg(long, default_value = "60s", value_parser = duration)]
         timeout: Duration,
     },
+}
+
+#[derive(Debug, ClapArgs)]
+#[group(required = true, multiple = false)]
+pub(crate) struct Which {
+    pub(crate) containers: Vec<String>,
+    /// Every container of this Compose project that the command can change. Projects nested in it
+    /// are left alone
+    #[arg(long)]
+    pub(crate) project: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

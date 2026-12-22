@@ -89,10 +89,13 @@ impl Watch {
     /// Reads and acts through the connection that is already open, and fails while there is none.
     pub fn client(&self) -> Result<Client, EngineError> {
         let connection = self.connection.borrow().clone();
-        connection.map(Client::new).ok_or_else(|| {
-            EngineError::new(ErrorCode::DockerUnreachable, "Docker is not connected")
-                .fix("Try again when the profile is running")
-        })
+        let profile = self.snapshots.borrow().profile.clone();
+        connection
+            .map(|open| Client::new(open, &profile))
+            .ok_or_else(|| {
+                EngineError::new(ErrorCode::DockerUnreachable, "Docker is not connected")
+                    .fix("Try again when the profile is running")
+            })
     }
 
     /// Try to connect now instead of at the next planned attempt.

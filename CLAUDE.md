@@ -8,6 +8,7 @@ Run everything inside the Nix shell (`direnv allow` once, or prefix with `nix de
 
 - `just gate`: format, lint, tests, dependency checks. Must pass before work is called done.
 - `just live`: tests that read the running Colima engine. Never let them change it.
+- `just live-write`: tests that create, change and remove their own containers, labelled `colima-gui.test`.
 - `just cli <args>`: the command line tool, for example `just cli ps --problems`.
 - `just run`, `just watch`, `just fix`
 

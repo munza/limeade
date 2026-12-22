@@ -4,7 +4,7 @@ use engine::{EngineError, ErrorCode};
 use serde::Serialize;
 
 /// An error as it is printed. `code` is a promise to scripts and agents.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Failure {
     pub(crate) code: &'static str,
     pub(crate) message: String,
@@ -23,6 +23,46 @@ impl Failure {
             fix: None,
             exit: 1,
         }
+    }
+}
+
+impl Failure {
+    fn own(code: &'static str, exit: u8, message: String, fix: &str) -> Self {
+        Self {
+            code,
+            message,
+            cause: None,
+            fix: Some(fix.into()),
+            exit,
+        }
+    }
+
+    pub(crate) fn some_failed(failed: usize, total: usize) -> Self {
+        let message = format!("{failed} of {total} failed");
+        Self::own(
+            "some_failed",
+            5,
+            message,
+            "See the result of each container",
+        )
+    }
+
+    pub(crate) fn needs_confirmation() -> Self {
+        Self::own(
+            "needs_confirmation",
+            4,
+            "Nothing was changed yet".into(),
+            "Check the items and warnings, then run the same command with --confirm and the token",
+        )
+    }
+
+    pub(crate) fn plan_changed() -> Self {
+        Self::own(
+            "plan_changed",
+            4,
+            "Nothing was changed, because something is different now".into(),
+            "Check the new items and warnings, and use the new token",
+        )
     }
 }
 
@@ -55,6 +95,10 @@ fn codes(code: ErrorCode) -> (&'static str, u8) {
         ErrorCode::AmbiguousContainer => ("ambiguous_container", 1),
         ErrorCode::GoalImpossible => ("goal_impossible", 1),
         ErrorCode::TimedOut => ("timed_out", 7),
+        ErrorCode::NoSuchProject => ("no_such_project", 1),
+        ErrorCode::StillRunning => ("still_running", 1),
+        ErrorCode::StartFailed => ("start_failed", 1),
+        ErrorCode::ExitedAtOnce => ("exited_at_once", 1),
     }
 }
 
@@ -80,6 +124,10 @@ mod tests {
             (E::AmbiguousContainer, "ambiguous_container", 1),
             (E::GoalImpossible, "goal_impossible", 1),
             (E::TimedOut, "timed_out", 7),
+            (E::NoSuchProject, "no_such_project", 1),
+            (E::StillRunning, "still_running", 1),
+            (E::StartFailed, "start_failed", 1),
+            (E::ExitedAtOnce, "exited_at_once", 1),
         ];
         for (code, name, exit) in expected {
             assert_eq!(codes(code), (name, exit));

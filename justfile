@@ -27,7 +27,11 @@ gate:
 
 # Tests that read the running Colima engine
 live:
-    cargo nextest run --workspace --locked --run-ignored only --no-tests=pass
+    cargo nextest run --workspace --locked --run-ignored only --no-tests=pass -E 'not binary(live_write)'
+
+# Tests that change only what they create themselves: containers labelled `colima-gui.test`
+live-write:
+    cargo nextest run -p engine --locked --run-ignored only -E 'binary(live_write)'
 
 size:
     du -sh target

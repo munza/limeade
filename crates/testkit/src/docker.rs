@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -33,6 +34,9 @@ struct Shared {
     lists: AtomicUsize,
     inspects: AtomicUsize,
     logs: Mutex<Vec<(u8, String)>>,
+    unnamed: Mutex<Vec<String>>,
+    failures: Mutex<HashMap<String, (u16, String)>>,
+    changes: Mutex<Vec<String>>,
 }
 
 /// A value in every fake container's environment. It must never show up in any output.
@@ -58,6 +62,9 @@ impl FakeDocker {
             lists: AtomicUsize::new(0),
             inspects: AtomicUsize::new(0),
             logs: Mutex::default(),
+            unnamed: Mutex::default(),
+            failures: Mutex::default(),
+            changes: Mutex::default(),
         });
         let state = Arc::clone(&shared);
         let task = tokio::spawn(async move {
@@ -97,6 +104,23 @@ impl FakeDocker {
             .collect();
     }
 
+    /// Volumes that Docker made because nobody named one.
+    pub fn set_unnamed_volumes(&self, names: &[&str]) {
+        *self.shared.unnamed.lock().unwrap() = names.iter().map(|n| (*n).to_owned()).collect();
+    }
+
+    /// Every action on this container fails with this status and message.
+    pub fn fail(&self, id: &str, status: u16, message: &str) {
+        let mut failures = self.shared.failures.lock().unwrap();
+        failures.insert(id.to_owned(), (status, message.to_owned()));
+    }
+
+    /// The requests that change something, such as `POST containers/a/start`.
+    #[must_use]
+    pub fn changes(&self) -> Vec<String> {
+        self.shared.changes.lock().unwrap().clone()
+    }
+
     /// Accept requests from now on, but never answer.
     pub fn hang(&self) {
         self.shared.hanging.store(true, SeqCst);
@@ -132,7 +156,8 @@ impl FakeDocker {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(5), wait)
+        // Only against a hang: a program that was just built can take seconds to start.
+        tokio::time::timeout(Duration::from_secs(20), wait)
             .await
             .unwrap();
     }
@@ -158,6 +183,7 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
         std::future::pending::<()>().await;
     }
     let request = String::from_utf8_lossy(&request).into_owned();
+    let method = request.split(' ').next().unwrap_or_default();
     let target = request.split(' ').nth(1).unwrap_or_default();
     let path = target.split('?').next().unwrap_or_default();
     // Requests start with the API version, as in `/v1.50/containers/json`.
@@ -185,6 +211,21 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
             shared.inspects.fetch_add(1, SeqCst);
             inspect(&shared, id)
         }
+        [
+            "containers",
+            id,
+            action @ ("start" | "stop" | "restart" | "kill"),
+        ] => change(&shared, method, id, action, ""),
+        // Every container keeps running.
+        ["containers", _, "wait"] => std::future::pending().await,
+        ["containers", id] if method == "DELETE" => change(
+            &shared,
+            method,
+            id,
+            "",
+            target.split_once('?').map_or("", |(_, q)| q),
+        ),
+        ["volumes"] => (200, volumes(&shared)),
         ["containers", _, "logs"] => return send_logs(stream, &shared).await,
         _ => (
             404,
@@ -197,6 +238,36 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
     );
     // The client may be gone already.
     drop(stream.write_all((head + &body).as_bytes()).await);
+}
+
+fn change(shared: &Shared, method: &str, id: &str, action: &str, query: &str) -> (u16, String) {
+    let done = format!("{method} containers/{id} {action}{query}");
+    shared.changes.lock().unwrap().push(done);
+    if let Some((status, message)) = shared.failures.lock().unwrap().get(id) {
+        return (*status, json!({ "message": message }).to_string());
+    }
+    let mut containers = shared.containers.lock().unwrap();
+    match action {
+        "" => containers.retain(|container| container["Id"] != id),
+        _ => {
+            for container in containers.iter_mut().filter(|c| c["Id"] == id) {
+                let up = matches!(action, "start" | "restart");
+                container["State"] = json!(if up { "running" } else { "exited" });
+            }
+        }
+    }
+    (204, String::new())
+}
+
+fn volumes(shared: &Shared) -> String {
+    let unnamed = shared.unnamed.lock().unwrap();
+    let volume = |name: &String| {
+        json!({
+            "Name": name, "Driver": "local", "Mountpoint": "/v", "Scope": "local", "Options": {},
+            "Labels": { "com.docker.volume.anonymous": "" },
+        })
+    };
+    json!({ "Volumes": unnamed.iter().map(volume).collect::<Vec<_>>(), "Warnings": [] }).to_string()
 }
 
 fn inspect(shared: &Shared, id: &str) -> (u16, String) {

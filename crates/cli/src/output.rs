@@ -75,6 +75,51 @@ impl Output {
         }
     }
 
+    /// Whether a person is there to answer a question.
+    pub(crate) fn can_ask(&self) -> bool {
+        !self.json && self.terminal && io::stdin().is_terminal() && io::stderr().is_terminal()
+    }
+
+    /// Asks a yes or no question. Anything but yes is a no.
+    pub(crate) fn ask(&self, about: &impl Text, question: &str) -> io::Result<bool> {
+        let text = about.text(&self.style());
+        write(
+            &mut io::stderr().lock(),
+            &format!("{text}{question} [y/N] "),
+        )?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+    }
+
+    fn style(&self) -> Style {
+        Style {
+            terminal: self.terminal,
+            color: self.color,
+        }
+    }
+
+    /// A result that also failed, in part or as a whole.
+    pub(crate) fn failed_result(
+        &self,
+        profile: Option<&str>,
+        data: &impl Text,
+        error: &Failure,
+    ) -> io::Result<ExitCode> {
+        if self.json {
+            let envelope = Envelope {
+                version: VERSION,
+                profile,
+                data: Some(data),
+                error: Some(error),
+            };
+            write(&mut io::stdout().lock(), &self::envelope(&envelope)?)?;
+            return Ok(ExitCode::from(error.exit));
+        }
+        write(&mut io::stdout().lock(), &data.text(&self.style()))?;
+        self.failure(profile, error)
+    }
+
     pub(crate) fn result(&self, profile: Option<&str>, data: &impl Text) -> io::Result<ExitCode> {
         let text = if self.json {
             envelope(&Envelope {
@@ -84,10 +129,7 @@ impl Output {
                 error: None,
             })?
         } else {
-            data.text(&Style {
-                terminal: self.terminal,
-                color: self.color,
-            })
+            data.text(&self.style())
         };
         write(&mut io::stdout().lock(), &text)?;
         Ok(ExitCode::SUCCESS)

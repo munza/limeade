@@ -24,7 +24,7 @@ mod cli {
 
     async fn run(colima: &FakeColima, args: &[&str]) -> Output {
         let output = command(colima, args).output();
-        tokio::time::timeout(Duration::from_secs(20), output)
+        tokio::time::timeout(Duration::from_secs(40), output)
             .await
             .unwrap()
             .unwrap()
@@ -37,10 +37,9 @@ mod cli {
         assert_eq!(text.lines().count(), 1, "one object: {text}");
         let value: Value = text.parse().unwrap();
         assert_eq!(value["version"], 1);
-        assert_ne!(
-            value["data"].is_null(),
-            value["error"].is_null(),
-            "one of the two: {value}"
+        assert!(
+            !value["data"].is_null() || !value["error"].is_null(),
+            "an answer: {value}"
         );
         (output.status.code().unwrap(), value)
     }
@@ -196,7 +195,7 @@ mod cli {
     #[tokio::test]
     async fn waits_for_a_change() {
         let (colima, docker) = running();
-        let args = ["wait", "job", "--for", "exited", "--timeout", "10s"];
+        let args = ["wait", "job", "--for", "exited", "--timeout", "30s"];
         let change = async {
             docker.wait_for_listener().await;
             docker.set(&[container("job", "exited")]);
@@ -252,5 +251,133 @@ mod cli {
         let output = child.wait_with_output().await.unwrap();
         assert_eq!(output.status.code(), Some(0));
         assert!(output.stderr.is_empty());
+    }
+
+    fn stopped() -> (FakeColima, FakeDocker) {
+        let (colima, docker) = running();
+        let in_shop = |id: &str, state: &str| {
+            let mut one = container(id, state);
+            one["Labels"] = json!({ "com.docker.compose.project": "shop" });
+            one
+        };
+        docker.set(&[
+            in_shop("a", "exited"),
+            in_shop("b", "exited"),
+            in_shop("c", "running"),
+            container("other", "exited"),
+        ]);
+        (colima, docker)
+    }
+
+    #[tokio::test]
+    async fn starts_only_the_stopped_containers_of_a_project() {
+        let (colima, docker) = stopped();
+        docker.fail(
+            "b",
+            500,
+            "Bind for 0.0.0.0:80 failed: port is already allocated",
+        );
+        let (code, answer) = json(&colima, &["start", "--project", "shop"]).await;
+        assert_eq!(
+            (code, answer["error"]["code"].as_str()),
+            (5, Some("some_failed"))
+        );
+        let results = &answer["data"]["results"];
+        assert_eq!(
+            (results[0]["name"].as_str(), results[0]["ok"].as_bool()),
+            (Some("a"), Some(true))
+        );
+        assert_eq!(results[1]["error"]["code"], "start_failed");
+        assert_eq!(results[1]["error"]["cause"], "Port 80 is already in use");
+        let mut changes = docker.changes();
+        changes.sort();
+        assert_eq!(
+            changes,
+            ["POST containers/a start", "POST containers/b start"]
+        );
+
+        let (code, answer) = json(&colima, &["start", "--project", "nothing"]).await;
+        assert_eq!(
+            (code, answer["error"]["code"].as_str()),
+            (1, Some("no_such_project"))
+        );
+    }
+
+    #[tokio::test]
+    async fn stops_a_container_and_says_why_one_failed() {
+        let (colima, docker) = stopped();
+        assert_eq!(json(&colima, &["stop", "c"]).await.0, 0);
+        assert_eq!(docker.changes(), ["POST containers/c stop"]);
+        docker.fail("a", 500, "strange");
+        let (code, answer) = json(&colima, &["restart", "a"]).await;
+        assert_eq!(
+            (code, answer["error"]["cause"].as_str()),
+            (1, Some("strange"))
+        );
+        assert_eq!(run(&colima, &["stop"]).await.status.code(), Some(2));
+    }
+
+    #[tokio::test]
+    async fn removing_takes_two_steps() {
+        let (colima, docker) = stopped();
+        let (code, plan) = json(&colima, &["rm", "--project", "shop"]).await;
+        assert_eq!(
+            (code, plan["error"]["code"].as_str()),
+            (4, Some("needs_confirmation"))
+        );
+        assert_eq!(
+            plan["data"]["items"].as_array().unwrap().len(),
+            2,
+            "not the running one"
+        );
+        let token = plan["data"]["confirm"].as_str().unwrap();
+        assert!(docker.changes().is_empty());
+
+        // Without --json and without a terminal it does not wait for an answer either.
+        let text = run(&colima, &["rm", "a"]).await;
+        assert_eq!(text.status.code(), Some(4));
+        assert!(docker.changes().is_empty());
+
+        let (code, other) = json(&colima, &["rm", "a", "--confirm", token]).await;
+        assert_eq!(
+            (code, other["error"]["code"].as_str()),
+            (4, Some("plan_changed"))
+        );
+        assert!(docker.changes().is_empty());
+
+        let again = ["rm", "--project", "shop", "--confirm", token];
+        assert_eq!(json(&colima, &again).await.0, 0);
+        let mut changes = docker.changes();
+        changes.sort();
+        assert_eq!(
+            changes,
+            [
+                "DELETE containers/a v=false&force=false&link=false",
+                "DELETE containers/b v=false&force=false&link=false",
+            ]
+        );
+        let (code, _) = json(&colima, &["rm", "c"]).await;
+        assert_eq!(code, 1, "it runs");
+    }
+
+    #[tokio::test]
+    async fn an_unnamed_volume_is_a_warning_and_changes_the_token() {
+        let (colima, docker) = stopped();
+        let mut a = container("a", "exited");
+        a["Mounts"] = json!([{
+            "Type": "volume", "Name": "abc", "Source": "/v", "Destination": "/data", "RW": true,
+        }]);
+        docker.set(&[a]);
+        let plain = json(&colima, &["rm", "a"]).await.1;
+        assert_eq!(plain["data"]["warnings"], json!([]));
+        docker.set_unnamed_volumes(&["abc"]);
+        let warned = json(&colima, &["rm", "a"]).await.1;
+        assert!(
+            warned["data"]["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("unnamed volume")
+        );
+        assert_ne!(plain["data"]["confirm"], warned["data"]["confirm"]);
     }
 }

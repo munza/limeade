@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use engine::{
-    Container, ContainerDetails, ContainerState, ContainerStatus, Health, Host, LogStream, Loop,
-    MountKind, ProfileState, Snapshot,
+    Action, Container, ContainerDetails, ContainerState, ContainerStatus, Health, Host, LogStream,
+    Loop, MountKind, ProfileState, Snapshot,
 };
 use serde::Serialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -530,6 +530,121 @@ impl Text for Logs {
                 &line.text
             });
             text.push_str(if line.cut { " [cut]\n" } else { "\n" });
+        }
+        text
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Outcomes {
+    results: Vec<OutcomeView>,
+    #[serde(skip)]
+    done: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct OutcomeView {
+    id: String,
+    name: String,
+    ok: bool,
+    error: Option<Failure>,
+}
+
+impl Outcomes {
+    pub(crate) fn new(done: &'static str, mut outcomes: Vec<engine::Outcome>) -> Self {
+        outcomes.sort_by(|a, b| a.target.name.cmp(&b.target.name));
+        let results = outcomes.into_iter().map(|outcome| OutcomeView {
+            id: outcome.target.id,
+            name: outcome.target.name,
+            ok: outcome.result.is_ok(),
+            error: outcome.result.err().map(Failure::from),
+        });
+        Self {
+            results: results.collect(),
+            done,
+        }
+    }
+
+    /// The failure of the whole command, if anything failed.
+    pub(crate) fn failure(&self) -> Option<Failure> {
+        let failed = self.results.iter().filter(|result| !result.ok).count();
+        match &self.results[..] {
+            [only] => only.error.clone(),
+            _ if failed > 0 => Some(Failure::some_failed(failed, self.results.len())),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn done(action: Action) -> &'static str {
+    match action {
+        Action::Start => "started",
+        Action::Stop => "stopped",
+        Action::Restart => "restarted",
+        Action::Kill => "killed",
+    }
+}
+
+impl Text for Outcomes {
+    fn text(&self, style: &Style) -> String {
+        if self.results.is_empty() {
+            return format!("No container had to be {}\n", self.done);
+        }
+        let line = |result: &OutcomeView| match &result.error {
+            None => format!("{} {}\n", style.paint(Color::Good, self.done), result.name),
+            Some(error) => format!(
+                "{} {}: {}\n",
+                style.paint(Color::Bad, "failed"),
+                result.name,
+                error.cause.as_ref().unwrap_or(&error.message)
+            ),
+        };
+        self.results.iter().map(line).collect()
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Plan {
+    items: Vec<PlanItem>,
+    warnings: Vec<String>,
+    /// For `--confirm`.
+    confirm: String,
+}
+
+#[derive(Debug, Serialize)]
+struct PlanItem {
+    id: String,
+    name: String,
+}
+
+impl From<engine::Plan> for Plan {
+    fn from(plan: engine::Plan) -> Self {
+        let items = plan.items.into_iter().map(|item| PlanItem {
+            id: item.id,
+            name: item.name,
+        });
+        Self {
+            items: items.collect(),
+            warnings: plan.warnings,
+            confirm: plan.token,
+        }
+    }
+}
+
+impl Text for Plan {
+    fn text(&self, style: &Style) -> String {
+        let mut text = String::from("To remove:\n");
+        for item in &self.items {
+            text.push_str(&format!("  {}\n", item.name));
+        }
+        for warning in &self.warnings {
+            text.push_str(&format!(
+                "{} {warning}\n",
+                style.paint(Color::Warn, "Warning:")
+            ));
+        }
+        if !style.terminal {
+            text.push_str(&format!("Token: {}\n", self.confirm));
         }
         text
     }

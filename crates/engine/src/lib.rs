@@ -3,6 +3,7 @@
 //! This is an async library that starts no runtime of its own. A single command reads once with
 //! [`Engine::snapshot`]; a program that stays open follows changes with [`Engine::watch`].
 
+mod actions;
 mod client;
 mod colima;
 mod config;
@@ -19,6 +20,7 @@ mod watch;
 
 use std::{sync::Arc, time::Duration};
 
+pub use actions::{Action, Confirmed, Outcome, Plan, Target};
 pub use client::{Client, ContainerDetails, Secret, Variable};
 pub use colima::Profile;
 pub use config::Config;

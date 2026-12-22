@@ -11,7 +11,8 @@ use crate::{
 /// A connection to one profile, for a few reads.
 #[derive(Debug, Clone)]
 pub struct Client {
-    connection: Connection,
+    pub(crate) connection: Connection,
+    pub(crate) profile: String,
 }
 
 /// What the container list leaves out.
@@ -55,14 +56,18 @@ impl fmt::Debug for Secret {
 }
 
 impl Client {
-    pub(crate) fn new(connection: Connection) -> Self {
-        Self { connection }
+    pub(crate) fn new(connection: Connection, profile: &str) -> Self {
+        Self {
+            connection,
+            profile: profile.to_owned(),
+        }
     }
 
     pub(crate) async fn open(host: &Host, profile: &str) -> Result<Self, EngineError> {
         match watch::target(host, profile).await? {
             Target::Socket(socket) => Ok(Self {
                 connection: Connection::open(&socket).await?,
+                profile: profile.to_owned(),
             }),
             Target::None(state) => Err(state
                 .error(profile)
