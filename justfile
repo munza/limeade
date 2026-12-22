@@ -1,0 +1,29 @@
+default:
+    @just --list
+
+# Recompile on save
+watch:
+    bacon clippy
+
+run:
+    cargo run -p colima-gui
+
+fix:
+    cargo fmt --all
+    cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged
+
+# Everything that must pass before a commit; a missing tool is a failure
+gate:
+    cargo fmt --all --check
+    cargo lint
+    cargo nextest run --workspace --locked --no-tests=pass
+    cargo test --workspace --doc --locked
+    cargo deny check
+    cargo machete
+
+# Tests that read the running Colima engine
+live:
+    cargo nextest run --workspace --locked --run-ignored only --no-tests=pass
+
+size:
+    du -sh target

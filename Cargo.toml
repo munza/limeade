@@ -1,0 +1,62 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+# Every `allow`/`expect` in code must carry a `reason`.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# Panics: a GUI must show an error, not vanish.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# Async: a lock held across `.await` freezes every Docker stream.
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+# Lost errors and silent number changes.
+let_underscore_must_use = "deny"
+map_err_ignore = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+# Output goes through `tracing`.
+print_stdout = "deny"
+print_stderr = "deny"
+# API shape and needless work.
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+redundant_clone = "warn"
+needless_pass_by_value = "warn"
+wildcard_imports = "warn"
+allow_attributes_without_reason = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+# Our code stays fast to rebuild; dependencies compile once, so optimise them.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.build-override]
+opt-level = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+overflow-checks = true

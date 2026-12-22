@@ -1,0 +1,30 @@
+[graph]
+targets = ["aarch64-apple-darwin"]
+
+[advisories]
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow" # GPUI's tree has many; not ours to fix
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [{ crate = "openssl-sys", reason = "use rustls or the local socket" }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[licenses]
+private = { ignore = true }
+unused-allowed-license = "allow"
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CC0-1.0",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]

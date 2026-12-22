@@ -1,0 +1,13 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+max-fn-params-bools = 1
+too-many-arguments-threshold = 6
+too-many-lines-threshold = 120
+
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "blocks the UI thread or a Tokio worker; use a timer" },
+  { path = "std::process::exit", reason = "skips cleanup of streams and child processes" },
+  { path = "tokio::sync::mpsc::unbounded_channel", reason = "a busy log stream would grow memory without limit", allow-invalid = true },
+]
