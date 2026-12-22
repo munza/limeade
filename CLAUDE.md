@@ -1,0 +1,27 @@
+# colima-gui
+
+macOS desktop app for Colima, in Rust with GPUI. The plan is in `docs/PLAN.md`.
+
+## Commands
+
+Run everything inside the Nix shell (`direnv allow` once, or prefix with `nix develop -c`).
+
+- `just gate`: format, lint, tests, dependency checks. Must pass before work is called done.
+- `just live`: tests that read the running Colima engine. Never let them change it.
+- `just run`, `just watch`, `just fix`
+
+## Rules
+
+- **Never touch real containers or volumes from a test.** Tests that write create their own objects, labelled `colima-gui.test`, and delete only those.
+- **Never call a Docker prune endpoint, and never remove a volume as a side effect** of removing a container or project.
+- `engine` has no UI code. `app` never calls Docker or runs a process itself.
+- No blocking work on the UI thread. Channels are bounded.
+- Errors reach the user with what failed and what to do. No `unwrap`, `expect` or `panic!` outside tests.
+- To silence a lint, use `#[expect(lint, reason = "...")]` on the smallest item. Do not loosen the workspace lints to get a build through.
+- Report a check that did not run as not run, never as passed.
+- Comments say why, not what.
+- Pin GPUI and GPUI Kit exactly, and upgrade them together in their own commit.
+
+## Commits
+
+Commit each finished piece of work once `just gate` passes, as `type(scope): summary`, for example `feat(engine): list containers`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`. Scope is the crate or area.
