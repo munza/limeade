@@ -10,7 +10,7 @@ use crate::{
     args::{Args, Command, WaitFor, Which},
     failure::Failure,
     output::{Output, Text},
-    profile, view,
+    profile, tools, view,
 };
 
 /// Two readings a second apart are enough. More only against a hang.
@@ -19,7 +19,7 @@ const STATS_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) async fn run(args: &Args, output: &Output) -> io::Result<ExitCode> {
     // `profiles` is about all of them.
     let profile = match &args.command {
-        Command::Profiles => None,
+        Command::Profiles | Command::Tools { .. } => None,
         Command::Profile(command) => Some(command.names().unwrap_or(&args.profile)),
         _ => Some(args.profile.as_str()),
     };
@@ -274,7 +274,7 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
     Ok(match &args.command {
         Command::Status => {
             let snapshot = engine.snapshot(profile).await?;
-            Box::new(view::Status::new(&snapshot, engine.host()))
+            Box::new(view::Status::new(&snapshot, &engine.host()))
         }
         Command::Profiles => Box::new(view::Profiles::from(engine.profiles().await?)),
         Command::Ps { project, problems } => {
@@ -336,6 +336,7 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
         Command::Rm { which, confirm } => {
             remove(&engine, profile, which, confirm.as_deref(), output).await?
         }
+        Command::Tools { command } => tools::run(&engine, command.as_ref(), output).await?,
         Command::Profile(command) => profile::run(&engine, profile, command, output).await?,
         Command::Wait {
             container,

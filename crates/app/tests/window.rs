@@ -13,8 +13,8 @@ mod window {
         shell::Shell,
     };
     use engine::{
-        Container, ContainerState, Ended, EngineError, ErrorCode, LogUpdate, Outcome, ProfileState,
-        Progress, Sizes, Snapshot, Step,
+        Container, ContainerState, Ended, EngineError, ErrorCode, InstallProgress, InstallStep,
+        LogUpdate, Outcome, ProfileState, Progress, Sizes, Snapshot, Step, Tool,
     };
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, point, px, size,
@@ -22,7 +22,9 @@ mod window {
     };
     use tokio::sync::watch;
 
-    use crate::common::{Fake, container, containers, error, lines, open, reading, snapshot};
+    use crate::common::{
+        Fake, container, containers, error, lines, open, reading, snapshot, tools,
+    };
 
     struct Opened<'a> {
         window: AnyWindowHandle,
@@ -34,8 +36,16 @@ mod window {
 
     impl<'a> Opened<'a> {
         fn new(saved: Saved, path: Option<PathBuf>, cx: &'a mut TestAppContext) -> Self {
+            Self::with(Fake::default(), saved, path, cx)
+        }
+
+        fn with(
+            fake: Fake,
+            saved: Saved,
+            path: Option<PathBuf>,
+            cx: &'a mut TestAppContext,
+        ) -> Self {
             let (send, receive) = watch::channel(snapshot(containers()));
-            let fake = Fake::default();
             let engine = fake.clone();
             let opening =
                 cx.update(|cx| open(size(px(1000.), px(700.)), saved, path, receive, engine, cx));
@@ -437,6 +447,109 @@ mod window {
         app.press("enter");
         assert_eq!(asked(&app), ["default restart -/-/-"]);
         assert!(app.shows("Restarting default"));
+    }
+
+    fn without(missing: &[Tool], has_homebrew: bool) -> Fake {
+        let fake = Fake::default();
+        *fake.tools.borrow_mut() = tools(missing, has_homebrew);
+        fake
+    }
+
+    fn install(app: &mut Opened<'_>, progress: InstallProgress) {
+        let send = app.fake.installing.borrow().last().cloned().unwrap();
+        send.try_send(progress).unwrap();
+        app.cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn sets_up_a_mac_without_the_tools(cx: &mut TestAppContext) {
+        let mut app = Opened::with(without(&Tool::ALL, true), Saved::default(), None, cx);
+        state(&mut app, "default", ProfileState::ToolMissing);
+        assert!(app.shows("Set up this Mac"));
+        assert!(app.shows("Docker Compose, Not installed"));
+        // What is under it cannot be reached.
+        app.press("cmd-k");
+        assert!(!app.shows("All actions"));
+        app.click("Copy the command");
+        assert_eq!(
+            app.copied().as_deref(),
+            Some("brew install colima docker docker-compose docker-buildx"),
+        );
+        app.click("Install all 4 with Homebrew");
+        assert!(app.shows("Install Colima, now"));
+        let step = |tool| InstallProgress::Step(InstallStep::Tool(tool));
+        install(&mut app, step(Tool::Docker));
+        install(
+            &mut app,
+            InstallProgress::Line("==> Fetching docker".into()),
+        );
+        assert!(app.shows("Install Colima, done"));
+        assert!(app.shows("Install Docker command line, now"));
+        let broke = error(ErrorCode::InstallFailed, "Docker was not installed", "no");
+        install(&mut app, InstallProgress::Ended(Err(broke)));
+        assert!(app.shows("Install Docker command line, failed"));
+        assert!(app.shows("Log"));
+
+        app.click("Try again");
+        assert_eq!(asked(&app), ["install", "install"]);
+        install(&mut app, InstallProgress::Step(InstallStep::TellDocker));
+        assert!(app.shows("Tell Docker where its plugins are, now"));
+        *app.fake.tools.borrow_mut() = tools(&[], true);
+        install(&mut app, InstallProgress::Ended(Ok(())));
+        // It looks for Colima where it is now.
+        assert_eq!(app.fake.switched.borrow()[0].0, "default");
+        state(&mut app, "default", ProfileState::NoProfile);
+        assert!(!app.shows("Set up this Mac"));
+        app.click("Start default");
+        assert_eq!(asked(&app), ["start default -/-/- false"]);
+    }
+
+    #[gpui_kit::test]
+    fn without_homebrew_it_only_explains(cx: &mut TestAppContext) {
+        let fake = without(&[Tool::Colima], false);
+        let mut app = Opened::with(fake, Saved::default(), None, cx);
+        state(&mut app, "default", ProfileState::ToolMissing);
+        assert!(app.shows("Open brew.sh"));
+        assert!(!app.shows("Install Colima with Homebrew"));
+        app.click("Choose the folder it is in");
+        app.cx
+            .simulate_path_prompt_response(|_| Some(vec!["/nix/bin".into()]));
+        app.cx.run_until_parked();
+        assert_eq!(asked(&app), ["folder /nix/bin"]);
+        *app.fake.tools.borrow_mut() = tools(&[], false);
+        app.click("Check again");
+        assert_eq!(app.fake.switched.borrow().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_running_profile_needs_no_docker_command(cx: &mut TestAppContext) {
+        let fake = without(&[Tool::Docker, Tool::Compose, Tool::Buildx], true);
+        let mut app = Opened::with(fake, Saved::default(), None, cx);
+        assert!(app.shows("shop-server-1"));
+        state(&mut app, "default", ProfileState::Stopped);
+        assert!(app.shows("Set up this Mac"));
+    }
+
+    #[gpui_kit::test]
+    fn a_missing_plugin_only_shows_when_asked(cx: &mut TestAppContext) {
+        let fake = without(&[Tool::Compose], true);
+        let mut app = Opened::with(fake, Saved::default(), None, cx);
+        assert!(app.shows("shop-server-1"));
+        app.press("cmd-k");
+        app.write("Tools");
+        app.press("enter");
+        assert!(app.shows("Docker Compose is not installed"));
+        assert!(!app.shows("Choose the folder it is in"));
+        // Close has the focus, and Tab goes on to the first button that is there.
+        app.press("tab");
+        app.press("enter");
+        assert_eq!(asked(&app), ["install"]);
+        app.press("escape");
+        assert!(app.shows("shop-server-1"));
+        app.press("cmd-k");
+        app.write("Tools");
+        app.press("enter");
+        assert!(app.shows("Installing"), "it goes on");
     }
 
     #[gpui_kit::test]

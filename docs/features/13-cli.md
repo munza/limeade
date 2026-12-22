@@ -20,6 +20,7 @@ This feature builds the program, the output contract and the commands that only 
 | `start`, `stop`, `restart`, `kill`, `rm` | One result per container                           | 04       |
 | `logs --follow`                 | A stream, through restarts, until the container ends for good | 06       |
 | `stats [containers]`            | One reading of each running container; `--follow` for a stream | 06       |
+| `tools`, `tools install`        | Each tool with its version. Install asks first, or takes `--yes` | 08    |
 | `profile start`, `stop`, ...    | Result, with the steps on stderr. `set` keeps sizes for later | 07       |
 | `volumes`, `images`, `networks` | Items with status and what uses them                          | 10       |
 | `disk`                          | Disk use by kind                                              | 11       |

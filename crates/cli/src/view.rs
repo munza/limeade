@@ -874,3 +874,77 @@ impl Text for ProfilePlan {
         text
     }
 }
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Tools {
+    tools: Vec<ToolLine>,
+    homebrew: bool,
+    /// What installs the missing ones.
+    command: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct ToolLine {
+    name: &'static str,
+    purpose: &'static str,
+    /// `found`, `missing` or `failed`.
+    state: &'static str,
+    version: Option<String>,
+    error: Option<Failure>,
+}
+
+impl From<&engine::Tools> for Tools {
+    fn from(tools: &engine::Tools) -> Self {
+        use engine::ToolState;
+        let line = |(tool, state): &(engine::Tool, ToolState)| {
+            let (state, version, error) = match state {
+                ToolState::Found { version } => ("found", Some(version.clone()), None),
+                ToolState::Missing => ("missing", None, None),
+                ToolState::Failed(error) => ("failed", None, Some(error.clone().into())),
+            };
+            ToolLine {
+                name: tool.formula(),
+                purpose: tool.purpose(),
+                state,
+                version,
+                error,
+            }
+        };
+        Self {
+            tools: tools.states.iter().map(line).collect(),
+            homebrew: tools.has_homebrew,
+            command: tools.install_command(),
+        }
+    }
+}
+
+impl Text for Tools {
+    fn text(&self, style: &Style) -> String {
+        let rows: Vec<_> = self
+            .tools
+            .iter()
+            .map(|tool| {
+                let (color, state) = match (&tool.version, tool.state) {
+                    (Some(version), _) => (Color::Good, version.clone()),
+                    (None, "failed") => (Color::Warn, "does not work".to_owned()),
+                    (None, _) => (Color::Warn, "not installed".to_owned()),
+                };
+                vec![
+                    (Color::None, tool.name.to_owned()),
+                    (color, state),
+                    (Color::None, tool.purpose.to_owned()),
+                ]
+            })
+            .collect();
+        let mut text = table(style, &["TOOL", "VERSION", "FOR"], &rows);
+        if let Some(command) = &self.command {
+            let how = if self.homebrew {
+                format!("Install with: {command}\n")
+            } else {
+                "First install Homebrew from https://brew.sh\n".to_owned()
+            };
+            text.push_str(&how);
+        }
+        text
+    }
+}

@@ -25,6 +25,7 @@ const CANCEL: usize = 0;
 const CONFIRM: usize = 1;
 const KEEP: usize = 2;
 const DELETE: usize = 3;
+const TYPED: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Wanted {
@@ -90,14 +91,8 @@ impl Shell {
         let typed = cx.new(|cx| InputState::new(window, cx));
         let typing = cx.subscribe(&typed, |_, _, _: &InputEvent, cx| cx.notify());
         // A stray key does no harm.
-        let ring = Ring::new(
-            if matches!(wanted, Wanted::Delete { .. }) {
-                4
-            } else {
-                2
-            },
-            cx,
-        );
+        let mut ring = Ring::new(TYPED + 1, cx);
+        ring.set(TYPED, typed.read(cx).focus_handle(cx));
         ring.focus(CANCEL, window, cx);
         self.dialog = Some(Dialog::Ask(Ask {
             profile,
@@ -161,10 +156,6 @@ impl Shell {
         ask.wanted = Wanted::Delete { data };
         ask.plan = None;
         ask.changed = false;
-        ask.ring.0.truncate(DELETE + 1);
-        if data {
-            ask.ring.0.push(ask.typed.read(cx).focus_handle(cx));
-        }
         self.plan_profile(cx);
     }
 
@@ -244,6 +235,7 @@ impl Shell {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
+        ask.ring.clear();
         let profile = &ask.profile;
         let text = |text: String| div().text_color(tokens.ink2).child(text).into_any_element();
         let mut body = Vec::new();
@@ -282,6 +274,7 @@ impl Shell {
                          {profile} gets them back."
                     ))),
                     Wanted::Delete { data: true } => {
+                        ask.ring.is_drawn(TYPED);
                         body.push(warning(what_goes(plan), &tokens));
                         body.push(
                             div()

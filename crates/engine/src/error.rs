@@ -5,6 +5,9 @@ use std::fmt;
 pub enum ErrorCode {
     ConfigInvalid,
     ToolMissing,
+    /// It is there and does not work.
+    ToolFailed,
+    InstallFailed,
     LimaMissing,
     ColimaFailed,
     NoSuchProfile,

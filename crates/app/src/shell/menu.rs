@@ -233,6 +233,7 @@ impl Shell {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
+        menu.ring.clear();
         let here = self.nav.profile();
         let names = self.profile_names();
         let count = names.len();

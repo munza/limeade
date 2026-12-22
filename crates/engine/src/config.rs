@@ -5,7 +5,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{EngineError, ErrorCode, Group, HostEnv};
+use crate::{EngineError, ErrorCode, Group, HostEnv, files};
 
 /// The engine's part of `~/.config/colima-gui/config.toml`. Other keys belong to the app and are
 /// ignored here.
@@ -56,6 +56,36 @@ impl Config {
     }
 }
 
+/// Sets where programs are, and keeps the rest of the file as the user wrote it.
+pub(crate) fn save_programs(env: &HostEnv, programs: &[(&str, &Path)]) -> Result<(), EngineError> {
+    let path = Config::path(env);
+    let failed = |cause: String| {
+        EngineError::new(
+            ErrorCode::ConfigInvalid,
+            "The config file could not be changed",
+        )
+        .cause(cause)
+        .fix(format!("Correct {}", path.display()))
+    };
+    // A link, as with dotfiles, stays one: the file it leads to changes.
+    let target = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let text = match std::fs::read_to_string(&target) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(failed(error.to_string())),
+    };
+    let mut config: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| failed(error.to_string()))?;
+    for (key, program) in programs {
+        let program = program.to_str().ok_or_else(|| {
+            failed("The folder's name has letters that a config cannot hold".into())
+        })?;
+        config[*key] = toml_edit::value(program);
+    }
+    files::replace(&target, &config.to_string()).map_err(|error| failed(error.to_string()))
+}
+
 fn expand_home(path: &Path, home: &Path) -> PathBuf {
     path.strip_prefix("~")
         .map_or_else(|_| path.to_path_buf(), |rest| home.join(rest))
@@ -67,11 +97,7 @@ mod tests {
 
     fn load(text: &str) -> (Result<Config, EngineError>, PathBuf) {
         let home = tempfile::tempdir().unwrap();
-        let env = HostEnv {
-            home: home.path().to_path_buf(),
-            path: None,
-            colima_home: None,
-        };
+        let env = HostEnv::bare(home.path().to_path_buf());
         let path = Config::path(&env);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -80,11 +106,7 @@ mod tests {
 
     #[test]
     fn missing_file_gives_defaults() {
-        let env = HostEnv {
-            home: "/nonexistent".into(),
-            path: None,
-            colima_home: None,
-        };
+        let env = HostEnv::bare("/nonexistent".into());
         assert_eq!(Config::load(&env), Ok(Config::default()));
     }
 

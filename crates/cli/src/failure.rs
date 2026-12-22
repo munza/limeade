@@ -56,6 +56,15 @@ impl Failure {
         )
     }
 
+    pub(crate) fn needs_yes() -> Self {
+        Self::own(
+            "needs_confirmation",
+            4,
+            "Nothing was installed yet".into(),
+            "Ask the user, then run the same command with --yes",
+        )
+    }
+
     /// Only a person can go on from here.
     pub(crate) fn name_needed(profile: &str) -> Self {
         Self::own(
@@ -117,6 +126,8 @@ fn codes(code: ErrorCode) -> (&'static str, u8) {
         ErrorCode::StartFailed => ("start_failed", 1),
         ErrorCode::ExitedAtOnce => ("exited_at_once", 1),
         ErrorCode::ContainerStopped => ("container_stopped", 1),
+        ErrorCode::ToolFailed => ("tool_failed", 3),
+        ErrorCode::InstallFailed => ("install_failed", 3),
         ErrorCode::Busy => ("busy", 6),
         ErrorCode::InvalidName => ("invalid_name", 1),
         ErrorCode::InvalidSize => ("invalid_size", 1),
@@ -158,6 +169,8 @@ mod tests {
             (E::StartFailed, "start_failed", 1),
             (E::ExitedAtOnce, "exited_at_once", 1),
             (E::ContainerStopped, "container_stopped", 1),
+            (E::ToolFailed, "tool_failed", 3),
+            (E::InstallFailed, "install_failed", 3),
             (E::Busy, "busy", 6),
             (E::InvalidName, "invalid_name", 1),
             (E::InvalidSize, "invalid_size", 1),

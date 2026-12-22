@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 
-use crate::profile::ProfileCommand;
+use crate::{profile::ProfileCommand, tools::ToolsCommand};
 
 /// See, check and change what runs in Colima.
 ///
@@ -31,6 +31,11 @@ pub(crate) struct Args {
 pub(crate) enum Command {
     /// Show the profile's state and the tools that were found
     Status,
+    /// Show the programs that are needed, with their versions
+    Tools {
+        #[command(subcommand)]
+        command: Option<ToolsCommand>,
+    },
     /// List every Colima profile
     Profiles,
     /// List containers, also stopped ones

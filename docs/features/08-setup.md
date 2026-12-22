@@ -45,3 +45,16 @@ Homebrew's Compose and Buildx are not found by Docker until `~/.docker/config.js
 - Fake programs cover each tool missing on its own, all missing, no Homebrew, a check that hangs, and a failed install (show Homebrew's last lines and **Try again**).
 - Tests for the config file: missing, empty, with other keys, with the list already there, broken, and a link.
 - On a Mac with everything installed, the user never sees this screen.
+
+## As built
+
+- **CLI:** `colimactl tools` lists the four; `colimactl tools install` asks first, or takes `--yes`.
+- **Tests never reach the real Homebrew.** The folders to search are a part of `HostEnv`, and tests replace them (`HostEnv::bare`, `testkit::FakeTools`). Do not write a test that installs through the CLI: it searches the real folders.
+- A tool that is there and does not work, or gives no answer in 5 s, is **Does not work** and not **Not installed**. It is not installed again.
+- Without Docker nobody can say whether its plugins are there, so all three count as missing.
+- **Try again** checks first, so it goes on with the tool that failed. An install goes on when the app closes, and writes to `~/.config/colima-gui/logs/install.log`.
+- The backup of Docker's config is next to it, as `config.json.backup-1`, or the first number that is free.
+- The app checks when it opens, on **Check again**, and when the window gets focus while something is missing.
+- After setup, the page for a missing profile offers **Start default** and says its size. It does not start by itself.
+
+**Not checked yet:** a real install with Homebrew, on a Mac without the tools.

@@ -16,10 +16,10 @@ use colima_gui::{
 };
 use engine::{
     Action, Config, Confirmed, Container, ContainerDetails, ContainerState, Engine, EngineError,
-    ErrorCode, Group, Health, HostEnv, LogLine, LogStream, LogUpdate, Loop, NewProfile, Outcome,
-    Plan, Port, Profile, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview,
-    ProfilePlan, ProfileState, Progress, Reading, Secret, Sizes, Snapshot, Stats, Target, Variable,
-    Volumes,
+    ErrorCode, Group, Health, HostEnv, InstallProgress, LogLine, LogStream, LogUpdate, Loop,
+    NewProfile, Outcome, Plan, Port, Profile, ProfileChange, ProfileConfirmed, ProfileInfo,
+    ProfileOverview, ProfilePlan, ProfileState, Progress, Reading, Secret, Sizes, Snapshot, Stats,
+    Target, Tool, ToolState, Tools, Variable, Volumes,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, Size, Task, WindowBounds,
@@ -97,11 +97,7 @@ pub(crate) fn engine() -> Engine {
         }],
         ..Config::default()
     };
-    let env = HostEnv {
-        home: "/nonexistent".into(),
-        path: None,
-        colima_home: None,
-    };
+    let env = HostEnv::bare("/nonexistent".into());
     Engine::new(&config, &env).expect("the pattern is right")
 }
 
@@ -145,6 +141,8 @@ pub(crate) struct Fake {
     pub(crate) profiles: Rc<RefCell<Vec<(String, bool)>>>,
     pub(crate) waiting: Rc<Cell<Sizes>>,
     pub(crate) loses_data: Rc<Cell<bool>>,
+    pub(crate) tools: Rc<RefCell<Tools>>,
+    pub(crate) installing: Rc<RefCell<Vec<mpsc::Sender<InstallProgress>>>>,
 }
 
 impl Default for Fake {
@@ -163,7 +161,26 @@ impl Default for Fake {
             )),
             waiting: Rc::default(),
             loses_data: Rc::default(),
+            tools: Rc::new(RefCell::new(tools(&[], true))),
+            installing: Rc::default(),
         }
+    }
+}
+
+/// A Mac without these tools.
+pub(crate) fn tools(missing: &[Tool], has_homebrew: bool) -> Tools {
+    let state = |tool: Tool| {
+        if missing.contains(&tool) {
+            ToolState::Missing
+        } else {
+            ToolState::Found {
+                version: "1.2.3".into(),
+            }
+        }
+    };
+    Tools {
+        states: Tool::ALL.map(|tool| (tool, state(tool))).into(),
+        has_homebrew,
     }
 }
 
@@ -316,6 +333,22 @@ impl Backend for Fake {
         } else {
             ProfileConfirmed::Changed(plan)
         })))
+    }
+
+    fn tools(&self) -> Answer<Tools> {
+        Box::pin(ready(Ok(self.tools.borrow().clone())))
+    }
+
+    fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>> {
+        self.note("install".into());
+        let (send, receive) = mpsc::channel(64);
+        self.installing.borrow_mut().push(send);
+        Box::pin(ready(Ok(receive)))
+    }
+
+    fn use_folder(&self, folder: PathBuf) -> Answer<Tools> {
+        self.note(format!("folder {}", folder.display()));
+        Box::pin(ready(Ok(self.tools.borrow().clone())))
     }
 
     fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()> {

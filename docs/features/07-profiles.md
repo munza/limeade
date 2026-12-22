@@ -85,7 +85,7 @@ CPUs, memory (GB) and disk. Changes wait until **Restart to apply**, or **Save**
 - **Colima holds the lock itself** and writes to `~/.config/colima-gui/logs/profile-<name>.log`, so a start goes on when the app or terminal closes. **If the app closes between the stop and the start of a restart, the start does not follow.**
 - After Colima is done, the page stays until the window's own connection says the same, for at most 10 seconds.
 - A first start that fails is started again, not created again, if Colima already made the profile.
-- **Open tools** waits for 08. Until then a missing tool shows its cause and **Try again**.
+- **Open tools** shows when Colima misses a tool, not when it misses Lima: the tool list does not have Lima, and the message says how to install it.
 - The app opens on the profile it was closed on.
 
 **Not checked yet:** creating, starting, stopping and deleting a throwaway profile by hand, with and without its data, and the Docker context after it. This needs the user's agreement. Keep data is therefore only known from Colima's source.

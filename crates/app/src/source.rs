@@ -1,12 +1,12 @@
 //! Where the window gets its data and sends its commands. The engine runs on Tokio threads; GPUI
 //! only reads channels.
 
-use std::{cell::RefCell, fmt, future::Future, io, pin::Pin};
+use std::{cell::RefCell, fmt, future::Future, io, path::PathBuf, pin::Pin};
 
 use engine::{
-    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, LogUpdate, NewProfile,
-    Outcome, Plan, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview, ProfilePlan,
-    Progress, Reading, Sizes, Snapshot, Target, Watch,
+    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, InstallProgress, LogUpdate,
+    NewProfile, Outcome, Plan, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview,
+    ProfilePlan, Progress, Reading, Sizes, Snapshot, Target, Tools, Watch,
 };
 use futures_util::StreamExt;
 use tokio::{
@@ -49,6 +49,9 @@ pub trait Backend {
         token: String,
     ) -> Answer<ProfileConfirmed>;
     fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()>;
+    fn tools(&self) -> Answer<Tools>;
+    fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>>;
+    fn use_folder(&self, folder: PathBuf) -> Answer<Tools>;
 }
 
 pub struct Source {
@@ -233,5 +236,20 @@ impl Backend for Live {
     fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()> {
         let (engine, name) = (self.engine.clone(), name.to_owned());
         self.answer(async move { engine.save_sizes(&name, sizes).await })
+    }
+
+    fn tools(&self) -> Answer<Tools> {
+        let engine = self.engine.clone();
+        self.answer(async move { Ok(engine.tools().await) })
+    }
+
+    fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>> {
+        let engine = self.engine.clone();
+        self.answer(async move { engine.install_tools() })
+    }
+
+    fn use_folder(&self, folder: PathBuf) -> Answer<Tools> {
+        let engine = self.engine.clone();
+        self.answer(async move { engine.use_folder(&folder).await })
     }
 }

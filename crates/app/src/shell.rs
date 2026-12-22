@@ -14,6 +14,7 @@ mod menu;
 mod new_profile;
 mod overlay;
 mod panes;
+mod setup;
 mod sidebar;
 mod tabs;
 mod usage;
@@ -31,7 +32,8 @@ use engine::{
 };
 use gpui_kit::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
-    ListState, ParentElement, Render, ScrollHandle, Styled, Subscription, Task, Window, div, px,
+    ListState, ParentElement, Render, ScrollHandle, Styled, Subscription, Task, Window, div,
+    prelude::FluentBuilder, px,
 };
 
 use acting::{Busy, Removal};
@@ -42,6 +44,7 @@ use keyboard::Cursor;
 use logs::LogPane;
 use overlay::Overlay;
 use panes::Panes;
+use setup::Setup;
 use usage::Usage;
 use work::Work;
 
@@ -98,6 +101,7 @@ pub struct Shell {
     work: BTreeMap<String, Work>,
     /// The data of the page about the profile, while that is open.
     colima: Option<ColimaPage>,
+    setup: Setup,
     overlay: Option<Overlay>,
     /// Of the open tabs that were looked at.
     logs: BTreeMap<String, LogPane>,
@@ -154,6 +158,11 @@ impl Shell {
                     }
                 })
             },
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.came_back(cx);
+                }
+            }),
             // Closing the window ends the view, and with it a save that is still waiting.
             cx.on_release(|this, _| this.save_now()),
             cx.on_app_quit(|this, _| {
@@ -202,6 +211,7 @@ impl Shell {
             reading_profiles: None,
             work: BTreeMap::new(),
             colima: None,
+            setup: Setup::new(cx),
             overlay: None,
             logs: BTreeMap::new(),
             panes: BTreeMap::new(),
@@ -218,6 +228,7 @@ impl Shell {
         };
         shell.show(snapshot, cx);
         shell.read_profiles(cx);
+        shell.check_tools(cx);
         let scrolled = cx.weak_entity();
         shell.list.set_scroll_handler(move |_, _, cx| {
             if scrolled.update(cx, |this, cx| this.usage_soon(cx)).is_err() {
@@ -545,6 +556,7 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.sync_setup(window, cx);
         self.sync_logs(window, cx);
         let tokens = Tokens::of(cx);
         let hidden = self.saved.sidebar_hidden;
@@ -643,24 +655,29 @@ impl Render for Shell {
             .text_color(tokens.ink)
             .font_family(tokens.ui_font.clone())
             .text_size(tokens.ui_size)
-            .child(
-                div()
-                    .id("main")
-                    .key_context("Main")
-                    .track_focus(&self.focus)
-                    .size_full()
-                    .flex()
-                    .children((!hidden).then(|| self.render_sidebar(window, cx)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(self.render_tabs(cx))
-                            .child(self.render_content(window, cx)),
-                    ),
-            )
+            .when(self.is_covered(), |shell| {
+                shell.child(self.render_setup(window, cx))
+            })
+            .when(!self.is_covered(), |shell| {
+                shell.child(
+                    div()
+                        .id("main")
+                        .key_context("Main")
+                        .track_focus(&self.focus)
+                        .size_full()
+                        .flex()
+                        .children((!hidden).then(|| self.render_sidebar(window, cx)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(self.render_tabs(cx))
+                                .child(self.render_content(window, cx)),
+                        ),
+                )
+            })
             .children(self.render_overlay(cx))
             .children(self.render_removal(window, cx))
             .children(self.render_dialog(window, cx))

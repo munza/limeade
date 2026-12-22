@@ -9,6 +9,7 @@ mod colima;
 mod config;
 mod docker;
 mod error;
+mod files;
 mod follow;
 mod group;
 mod host;
@@ -17,15 +18,22 @@ mod logs;
 mod looping;
 mod model;
 mod output;
+mod plugins;
 mod profile;
 mod query;
+mod run;
 mod sizes;
 mod stats;
 mod token;
+mod tools;
 mod wait;
 mod watch;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, PoisonError, RwLock},
+    time::Duration,
+};
 
 use tokio::sync::mpsc;
 
@@ -49,6 +57,7 @@ pub use profile::{
 pub use query::{ContainerStatus, find_container};
 pub use sizes::Sizes;
 pub use stats::{Reading, Stats};
+pub use tools::{InstallProgress, InstallStep, Tool, ToolState, Tools};
 pub use wait::Goal;
 pub use watch::Watch;
 
@@ -56,9 +65,17 @@ use colima::Colima;
 use group::Grouping;
 
 #[derive(Debug, Clone)]
+/// Its clones share one view of where the tools are.
 pub struct Engine {
-    host: Arc<Host>,
+    found: Arc<RwLock<Found>>,
     grouping: Arc<Grouping>,
+}
+
+#[derive(Debug)]
+struct Found {
+    config: Config,
+    env: HostEnv,
+    host: Arc<Host>,
 }
 
 impl Engine {
@@ -81,14 +98,64 @@ impl Engine {
             .fix(format!("Correct {}", Config::path(env).display()))
         })?;
         Ok(Self {
-            host: Arc::new(Host::find(config, env)),
+            found: Arc::new(RwLock::new(Found {
+                config: config.clone(),
+                env: env.clone(),
+                host: Arc::new(Host::find(config, env)),
+            })),
             grouping: Arc::new(grouping),
         })
     }
 
     #[must_use]
-    pub fn host(&self) -> &Host {
-        &self.host
+    pub fn host(&self) -> Arc<Host> {
+        let found = self.found.read().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&found.host)
+    }
+
+    /// Looks again where the tools are. A [`Watch`] goes on with what it had, so start a new one.
+    pub fn find_again(&self) {
+        let mut found = self.found.write().unwrap_or_else(PoisonError::into_inner);
+        found.host = Arc::new(Host::find(&found.config, &found.env));
+    }
+
+    /// Runs each tool once to see whether it works.
+    pub async fn tools(&self) -> Tools {
+        self.find_again();
+        tools::check(&self.host()).await
+    }
+
+    /// Installs what is missing with Homebrew. The work goes on when the receiver is dropped.
+    /// Needs a Tokio runtime.
+    pub fn install_tools(&self) -> Result<mpsc::Receiver<InstallProgress>, EngineError> {
+        tools::install(self.clone())
+    }
+
+    /// Saves that Colima and Docker are in this folder, for those that work there.
+    pub async fn use_folder(&self, folder: &Path) -> Result<Tools, EngineError> {
+        let programs = tools::in_folder(&self.host(), folder).await;
+        if programs.is_empty() {
+            return Err(EngineError::new(
+                ErrorCode::ToolMissing,
+                format!("No working colima or docker in {}", folder.display()),
+            )
+            .fix("Choose the folder that has the program itself, often named bin"));
+        }
+        {
+            let mut found = self.found.write().unwrap_or_else(PoisonError::into_inner);
+            let keys: Vec<_> = programs
+                .iter()
+                .map(|(tool, program)| (tool.formula(), program.as_path()))
+                .collect();
+            config::save_programs(&found.env, &keys)?;
+            for (tool, program) in &programs {
+                match tool {
+                    Tool::Colima => found.config.colima = Some(program.clone()),
+                    _ => found.config.docker = Some(program.clone()),
+                }
+            }
+        }
+        Ok(self.tools().await)
     }
 
     /// Sums the containers up by Compose project, nested as the config says.
@@ -107,17 +174,17 @@ impl Engine {
     }
 
     pub async fn profiles(&self) -> Result<Vec<Profile>, EngineError> {
-        Colima::new(&self.host)?.list().await
+        Colima::new(&self.host())?.list().await
     }
 
     /// All profiles with how many containers run in each. Connects to each that runs, so only for
     /// when someone looks.
     pub async fn profile_overview(&self) -> Result<Vec<ProfileOverview>, EngineError> {
-        profile::overview(&self.host).await
+        profile::overview(&self.host()).await
     }
 
     pub async fn profile_info(&self, profile: &str) -> Result<ProfileInfo, EngineError> {
-        profile::info(&self.host, profile).await
+        profile::info(&self.host(), profile).await
     }
 
     /// Starts a stopped profile, with these sizes and those that wait for the next start. The work
@@ -132,7 +199,7 @@ impl Engine {
         sizes: Sizes,
         force_stop: bool,
     ) -> Result<mpsc::Receiver<Progress>, EngineError> {
-        profile::start(&self.host, profile, sizes, force_stop).await
+        profile::start(&self.host(), profile, sizes, force_stop).await
     }
 
     /// Creates a profile and starts it. The Docker context stays as it is.
@@ -140,7 +207,7 @@ impl Engine {
         &self,
         new: NewProfile,
     ) -> Result<mpsc::Receiver<Progress>, EngineError> {
-        profile::create(&self.host, new).await
+        profile::create(&self.host(), new).await
     }
 
     /// What a stop, restart or delete would do.
@@ -149,7 +216,7 @@ impl Engine {
         profile: &str,
         change: &ProfileChange,
     ) -> Result<ProfilePlan, EngineError> {
-        profile::plan(&self.host, profile, change).await
+        profile::plan(&self.host(), profile, change).await
     }
 
     /// Does what a plan showed, if it is still true.
@@ -159,27 +226,27 @@ impl Engine {
         change: ProfileChange,
         token: &str,
     ) -> Result<ProfileConfirmed, EngineError> {
-        profile::change(&self.host, profile, change, token).await
+        profile::change(&self.host(), profile, change, token).await
     }
 
     /// Sizes that the next start of a profile will use.
     pub fn waiting_sizes(&self, profile: &str) -> Result<Sizes, EngineError> {
-        sizes::waiting(&self.host.files, profile)
+        sizes::waiting(&self.host().files, profile)
     }
 
     /// Keeps sizes for the next start. Empty ones forget what was kept.
     pub async fn save_sizes(&self, profile: &str, sizes: Sizes) -> Result<(), EngineError> {
-        profile::save_sizes(&self.host, profile, sizes).await
+        profile::save_sizes(&self.host(), profile, sizes).await
     }
 
     /// Reads one profile once. A profile that is not running is a state, not an error.
     pub async fn snapshot(&self, profile: &str) -> Result<Snapshot, EngineError> {
-        watch::read_once(&self.host, profile).await
+        watch::read_once(&self.host(), profile).await
     }
 
     /// Connects for a few reads. A profile that is not running is an error here.
     pub async fn connect(&self, profile: &str) -> Result<Client, EngineError> {
-        Client::open(&self.host, profile).await
+        Client::open(&self.host(), profile).await
     }
 
     /// Waits until a container reaches `goal`, and fails as soon as it no longer can.
@@ -196,6 +263,6 @@ impl Engine {
     /// Follows one profile until the returned [`Watch`] is dropped. Call it inside a Tokio runtime.
     #[must_use]
     pub fn watch(&self, profile: &str) -> Watch {
-        Watch::start(Arc::clone(&self.host), profile, watch::Timings::default())
+        Watch::start(self.host(), profile, watch::Timings::default())
     }
 }

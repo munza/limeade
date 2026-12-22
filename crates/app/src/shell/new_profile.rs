@@ -49,8 +49,8 @@ impl Shell {
             }
             _ => {}
         });
-        let mut ring = Ring(vec![name.read(cx).focus_handle(cx)]);
-        ring.grow(CREATE + 1, cx);
+        let mut ring = Ring::new(CREATE + 1, cx);
+        ring.set(0, name.read(cx).focus_handle(cx));
         ring.focus(0, window, cx);
         self.dialog = Some(Dialog::New(New {
             name,
@@ -146,6 +146,8 @@ impl Shell {
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
+        new.ring.clear();
+        new.ring.is_drawn(0);
         let name = new.name.read(cx).value().to_string();
         let wrong = self.wrong_name(&name);
         let mut body = vec![

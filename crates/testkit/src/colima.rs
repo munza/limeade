@@ -13,6 +13,7 @@ if [ -f "$dir/fails" ]; then cat "$dir/fails" >&2; exit 1; fi
 case "$1" in
   list) [ ! -f "$dir/list" ] || cat "$dir/list" ;;
   status) cat "$dir/status" ;;
+  version) echo "colima version 0.10.3" ;;
   start|stop|delete)
     echo "$*" >> "$dir/calls"
     . "$dir/on-$1" ;;

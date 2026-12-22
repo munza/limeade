@@ -5,7 +5,7 @@ use std::{collections::VecDeque, future::ready, time::Duration};
 use engine::{EngineError, ErrorCode, NewProfile, ProfileState, Progress, Sizes, Step};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollHandle, StatefulInteractiveElement, Styled, accesskit::Role, base::TestSupportExt,
+    Rgba, ScrollHandle, StatefulInteractiveElement, Styled, accesskit::Role, base::TestSupportExt,
     component::IconName, div, prelude::FluentBuilder, px,
 };
 use tokio::sync::mpsc;
@@ -15,7 +15,7 @@ use crate::{
     nav::Place,
     source::Answer,
     theme::Tokens,
-    widgets::{busy_mark, button, icon},
+    widgets::{Control, busy_mark, button, icon},
 };
 
 /// Of the log. Colima writes far fewer.
@@ -394,31 +394,12 @@ impl Shell {
             .children(work.error.as_ref().map(|error| reason(error, &tokens)))
             .child(Self::render_work_buttons(profile, work, cx))
             .when(work.shows_log(), |page| {
-                let skip = work.log.len().saturating_sub(SHOWN_LINES);
-                page.child(
-                    div()
-                        .id("work-log")
-                        .test_support()
-                        .role(Role::Log)
-                        .aria_label("Log")
-                        .track_scroll(&work.scroll)
-                        .max_h(px(260.))
-                        .overflow_y_scroll()
-                        .p(px(10.))
-                        .rounded(px(7.))
-                        .border_1()
-                        .border_color(tokens.line)
-                        .bg(tokens.chrome)
-                        .font_family(tokens.mono_font.clone())
-                        .text_size(tokens.mono_size)
-                        .children(
-                            work.log
-                                .iter()
-                                .skip(skip)
-                                .cloned()
-                                .map(|line| div().child(line)),
-                        ),
-                )
+                page.child(log_box(
+                    "work-log",
+                    work.log.iter(),
+                    Some(&work.scroll),
+                    &tokens,
+                ))
             })
             .into_any_element()
     }
@@ -449,6 +430,11 @@ impl Shell {
             .gap(px(8.))
             .when(code == Some(ErrorCode::DiskLocked), |row| {
                 row.child(again("force", "Force stop and try again", true, cx))
+            })
+            .when(code == Some(ErrorCode::ToolMissing), |row| {
+                row.child(button("open-tools", "Open tools", true, cx).on_click(
+                    cx.listener(|this, _, window, cx| this.open_tools(window, cx)),
+                ))
             })
             // Another runtime's disk stays one, however often it is tried.
             .when(
@@ -523,49 +509,91 @@ fn steps(work: &Work, tokens: &Tokens) -> impl IntoElement + use<> {
         .unwrap_or_default();
     let failed = work.error.is_some();
     let rows = steps.into_iter().enumerate().map(|(index, (_, label))| {
-        let empty = || {
-            div()
-                .size(px(9.))
-                .rounded_full()
-                .border(px(1.5))
-                .border_color(tokens.ink3)
-                .into_any_element()
-        };
-        let (mark, word, ink) = if work.ended || index < now {
-            let check = div().text_color(tokens.run).child(icon(IconName::Check));
-            (check.into_any_element(), "done", tokens.ink2)
+        let mark = if work.ended || index < now {
+            Mark::Done
         } else if index > now {
-            (empty(), "waiting", tokens.ink3)
+            Mark::Waiting
         } else if failed {
-            let ring = div()
-                .size(px(9.))
-                .rounded_full()
-                .border(px(3.))
-                .border_color(tokens.bad);
-            (ring.into_any_element(), "failed", tokens.ink)
+            Mark::Failed
         } else {
-            (busy_mark(tokens), "now", tokens.ink)
+            Mark::Now
         };
-        div()
-            .id(("step", index))
-            .test_support()
-            .role(Role::ListItem)
-            .aria_label(format!("{label}, {word}"))
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .text_color(ink)
-            .child(
-                div()
-                    .w(px(15.))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(mark),
-            )
-            .child(label)
+        step_row(index, label.to_owned(), mark, tokens)
     });
     div().flex().flex_col().gap(px(7.)).children(rows)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    Done,
+    Now,
+    Failed,
+    Waiting,
+}
+
+pub(super) fn step_row(index: usize, label: String, mark: Mark, tokens: &Tokens) -> Control {
+    let ring = |width: f32, ink: Rgba| {
+        div()
+            .size(px(9.))
+            .rounded_full()
+            .border(px(width))
+            .border_color(ink)
+            .into_any_element()
+    };
+    let (mark, word, ink) = match mark {
+        Mark::Done => {
+            let check = div().text_color(tokens.run).child(icon(IconName::Check));
+            (check.into_any_element(), "done", tokens.ink2)
+        }
+        Mark::Now => (busy_mark(tokens), "now", tokens.ink),
+        Mark::Failed => (ring(3., tokens.bad), "failed", tokens.ink),
+        Mark::Waiting => (ring(1.5, tokens.ink3), "waiting", tokens.ink3),
+    };
+    div()
+        .id(("step", index))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(format!("{label}, {word}"))
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .text_color(ink)
+        .child(
+            div()
+                .w(px(15.))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(mark),
+        )
+        .child(label)
+}
+
+/// The last lines of a program's output.
+pub(super) fn log_box<'a>(
+    id: &'static str,
+    lines: impl ExactSizeIterator<Item = &'a String>,
+    scroll: Option<&ScrollHandle>,
+    tokens: &Tokens,
+) -> AnyElement {
+    let skip = lines.len().saturating_sub(SHOWN_LINES);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Log)
+        .aria_label("Log")
+        .when_some(scroll, |log, scroll| log.track_scroll(scroll))
+        .max_h(px(260.))
+        .overflow_y_scroll()
+        .p(px(10.))
+        .rounded(px(7.))
+        .border_1()
+        .border_color(tokens.line)
+        .bg(tokens.chrome)
+        .font_family(tokens.mono_font.clone())
+        .text_size(tokens.mono_size)
+        .children(lines.skip(skip).cloned().map(|line| div().child(line)))
+        .into_any_element()
 }
 
 /// What went wrong, why, and what to do.
@@ -595,7 +623,7 @@ pub(super) fn heading(title: String) -> impl IntoElement {
 }
 
 /// A page about the profile itself, in place of the list.
-pub(super) fn page(id: &'static str, label: String, tokens: &Tokens) -> crate::widgets::Control {
+pub(super) fn page(id: &'static str, label: String, tokens: &Tokens) -> Control {
     div()
         .id(id)
         .test_support()

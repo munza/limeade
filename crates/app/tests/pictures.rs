@@ -12,7 +12,7 @@ mod common;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use colima_gui::{saved::Saved, theme::Tokens};
-use engine::{Ended, ErrorCode, LogUpdate, Progress, Step};
+use engine::{Ended, ErrorCode, LogUpdate, ProfileState, Progress, Step, Tool};
 use gpui_kit::{
     HeadlessAppContext, WindowAppearance, px, size,
     test::{TestQueryExt, TestWindowExt},
@@ -31,7 +31,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 22] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 25] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -190,6 +190,21 @@ fn main() {
                 "fail:",
             ],
         ),
+        ("setup", WindowAppearance::Dark, 1200., false, &[]),
+        (
+            "setup-no-homebrew",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &[],
+        ),
+        (
+            "tools",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["key:cmd-k", "type:Tools", "key:enter"],
+        ),
     ];
     for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
@@ -197,12 +212,24 @@ fn main() {
             Arc::new(colima_gui::assets::AppAssets),
             gpui_kit::platform::current_headless_renderer,
         );
-        let (_sender, snapshots) = watch::channel(common::snapshot(common::containers()));
+        let mut snapshot = common::snapshot(common::containers());
+        let missing: &[Tool] = match name {
+            "setup" => &Tool::ALL,
+            "setup-no-homebrew" => &[Tool::Colima, Tool::Docker],
+            "tools" => &[Tool::Compose],
+            _ => &[],
+        };
+        if name.starts_with("setup") {
+            snapshot.state = ProfileState::ToolMissing;
+            snapshot.containers = Arc::from([]);
+        }
+        let (_sender, snapshots) = watch::channel(snapshot);
         let saved = Saved {
             sidebar_hidden: hidden,
             ..Saved::default()
         };
         let fake = Fake::default();
+        *fake.tools.borrow_mut() = common::tools(missing, name != "setup-no-homebrew");
         let opening = cx.update(|cx| {
             common::open(
                 size(px(width), px(if width < 1000. { 600. } else { 700. })),

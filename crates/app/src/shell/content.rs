@@ -57,7 +57,7 @@ impl Shell {
             ProfileState::NoProfile => (
                 format!("Colima has no profile named {profile}"),
                 match profile.as_str() {
-                    "default" => "Starting it creates it, with 2 CPUs and 2 GB of memory.".into(),
+                    "default" => "Starting it creates it, with 2 CPUs, 2 GB of memory and a disk of up to 100 GB.".into(),
                     _ => "Choose another one in the menu, or create a new one.".into(),
                 },
             ),
@@ -65,10 +65,7 @@ impl Shell {
                 format!("{profile} runs {runtime}"),
                 "Only profiles that run Docker can be shown.".into(),
             ),
-            ProfileState::ToolMissing => (
-                "Colima was not found".into(),
-                "Install it, or set its path in ~/.config/colima-gui/config.toml.".into(),
-            ),
+            ProfileState::ToolMissing => ("Colima was not found".into(), "Looking for it…".into()),
             ProfileState::Failed(error) => {
                 let more = [&error.cause, &error.fix].into_iter().flatten().cloned();
                 (error.message.clone(), more.collect::<Vec<_>>().join(". "))

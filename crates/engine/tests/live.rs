@@ -8,7 +8,7 @@ mod live {
     use engine::{Config, Engine, HostEnv, Loop, ProfileState};
 
     fn docker_ids(engine: &Engine) -> BTreeSet<String> {
-        let docker = engine.host().docker.as_ref().expect("docker is installed");
+        let docker = engine.host().docker.clone().expect("docker is installed");
         let output = Command::new(docker)
             .args([
                 "--context",
@@ -54,11 +54,10 @@ mod live {
     #[tokio::test]
     #[ignore = "needs a running Colima"]
     async fn works_without_the_shells_environment() {
-        let home = HostEnv::from_process().home;
         let env = HostEnv {
-            home,
             path: None,
             colima_home: None,
+            ..HostEnv::from_process()
         };
         check(&Engine::new(&Config::load(&env).unwrap(), &env).unwrap()).await;
     }

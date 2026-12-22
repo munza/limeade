@@ -444,11 +444,7 @@ mod tests {
             colima: Some(colima.program()),
             ..Config::default()
         };
-        let env = HostEnv {
-            home: colima.home(),
-            path: None,
-            colima_home: None,
-        };
+        let env = HostEnv::bare(colima.home());
         Arc::new(Host::find(&config, &env))
     }
 

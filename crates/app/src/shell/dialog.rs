@@ -1,5 +1,7 @@
 //! What opens over the window and takes the keys: the profile menu and the questions.
 
+use std::{cell::RefCell, collections::BTreeSet};
+
 use gpui_kit::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Role,
@@ -16,39 +18,69 @@ pub(super) enum Dialog {
     Menu(Menu),
     Ask(Ask),
     New(New),
+    /// What it shows is in [`super::setup::Setup`], like the screen that covers the window.
+    Tools,
 }
 
-/// The places that the keys go round, in order.
-pub(super) struct Ring(pub(super) Vec<FocusHandle>);
+/// The places that the keys go round, in order. Only those that were drawn count.
+pub(super) struct Ring {
+    places: Vec<FocusHandle>,
+    drawn: RefCell<BTreeSet<usize>>,
+}
 
 impl Ring {
     pub(super) fn new(count: usize, cx: &Context<'_, Shell>) -> Self {
-        let mut ring = Self(vec![]);
+        let mut ring = Self {
+            places: vec![],
+            drawn: RefCell::default(),
+        };
         ring.grow(count, cx);
         ring
     }
 
     pub(super) fn grow(&mut self, count: usize, cx: &Context<'_, Shell>) {
-        while self.0.len() < count {
-            self.0.push(cx.focus_handle());
+        while self.places.len() < count {
+            self.places.push(cx.focus_handle());
+        }
+    }
+
+    /// Takes a text field in, which has a focus of its own.
+    pub(super) fn set(&mut self, index: usize, focus: FocusHandle) {
+        if let Some(place) = self.places.get_mut(index) {
+            *place = focus;
         }
     }
 
     pub(super) fn focus(&self, index: usize, window: &mut Window, cx: &mut Context<'_, Shell>) {
-        if let Some(focus) = self.0.get(index) {
+        if let Some(focus) = self.places.get(index) {
             focus.focus(window, cx);
         }
     }
 
     fn step(&self, on: bool, window: &mut Window, cx: &mut Context<'_, Shell>) {
-        let count = self.0.len();
-        let now = self.0.iter().position(|focus| focus.is_focused(window));
-        let next = match now {
-            None => 0,
-            Some(now) if on => (now + 1) % count.max(1),
-            Some(now) => (now + count - 1) % count.max(1),
+        let focused = |index: &usize| {
+            let place = self.places.get(*index);
+            place.is_some_and(|focus| focus.is_focused(window))
         };
-        self.focus(next, window, cx);
+        let drawn: Vec<usize> = self.drawn.borrow().iter().copied().collect();
+        let count = drawn.len().max(1);
+        let next = match drawn.iter().position(focused) {
+            None => 0,
+            Some(now) if on => (now + 1) % count,
+            Some(now) => (now + count - 1) % count,
+        };
+        if let Some(index) = drawn.get(next) {
+            self.focus(*index, window, cx);
+        }
+    }
+
+    /// Before each time it is drawn.
+    pub(super) fn clear(&self) {
+        self.drawn.borrow_mut().clear();
+    }
+
+    pub(super) fn is_drawn(&self, index: usize) {
+        self.drawn.borrow_mut().insert(index);
     }
 
     /// Makes a control one of the places.
@@ -59,7 +91,8 @@ impl Ring {
         window: &Window,
         tokens: &Tokens,
     ) -> Control {
-        match self.0.get(index) {
+        self.is_drawn(index);
+        match self.places.get(index) {
             Some(focus) => focused(control.track_focus(focus), focus.is_focused(window), tokens),
             None => control,
         }
@@ -83,6 +116,8 @@ impl Shell {
             Some(Dialog::Menu(menu)) => &menu.ring,
             Some(Dialog::Ask(ask)) => &ask.ring,
             Some(Dialog::New(new)) => &new.ring,
+            Some(Dialog::Tools) => self.setup_ring(),
+            None if self.is_covered() => self.setup_ring(),
             None => return self.other_button(window, cx),
         };
         ring.step(on, window, cx);
@@ -98,6 +133,7 @@ impl Shell {
             Dialog::Menu(menu) => self.render_menu(menu, window, cx),
             Dialog::Ask(ask) => self.render_ask(ask, window, cx),
             Dialog::New(new) => self.render_new_profile(new, window, cx),
+            Dialog::Tools => self.render_tools_dialog(window, cx),
         })
     }
 }

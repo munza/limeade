@@ -52,7 +52,7 @@ impl Shell {
         if matches!(self.overlay, Some(Overlay::Shortcuts(_))) {
             return self.close_overlay(window, cx);
         }
-        if !self.is_asking() {
+        if !self.is_asking() && !self.is_covered() {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             self.overlay = Some(Overlay::Shortcuts(focus));
@@ -67,7 +67,7 @@ impl Shell {
         cx: &mut Context<'_, Self>,
     ) {
         // A question waits for its answer first.
-        if self.is_asking() {
+        if self.is_asking() || self.is_covered() {
             return;
         }
         let state = cx.new(|cx| CommandState::new(window, cx));

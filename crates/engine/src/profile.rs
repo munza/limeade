@@ -1,27 +1,27 @@
 //! Starts, stops, creates and deletes profiles. Every safety rule about them is here.
 
 use std::{
-    fs::{self, File},
-    io::{self, Read},
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
 use serde::Deserialize;
-use tokio::{process::Command, sync::mpsc};
+use tokio::sync::mpsc;
 
 use crate::{
     Client, EngineError, ErrorCode, Host, Profile, Sizes, Target,
     colima::Colima,
     docker::Connection,
     lock::Lock,
-    output, sizes,
+    output,
+    run::Job,
+    sizes,
     token::Token,
     watch::{self, Target as Where},
 };
 
-const READ_LOG_EVERY: Duration = Duration::from_millis(100);
 /// Colima's own `restart` waits this long too: the machine is not quite gone when `stop` ends.
 const BEFORE_RESTART: Duration = Duration::from_secs(3);
 const CONNECT_TRIES: u32 = 5;
@@ -527,97 +527,36 @@ impl Work {
         send: &mpsc::Sender<Progress>,
     ) -> Result<(), EngineError> {
         let what = format!("{} {failed}", self.profile);
-        let own = |error: &io::Error| {
+        let mut args: Vec<String> = command.iter().map(|arg| (*arg).to_owned()).collect();
+        args.extend(["--profile".to_owned(), self.profile.clone()]);
+        args.extend(flags.iter().cloned());
+        let job = Job {
+            program: Colima::new(&self.host)?.program(),
+            args,
+            env: vec![
+                ("PATH", self.host.path.clone()),
+                ("COLIMA_HOME", self.host.colima_home.clone().into()),
+            ],
+            lock: &self.lock,
+            log: &self.log,
+        };
+        let tell = |line: String| {
+            let step = output::step(&line).map(Progress::Step);
+            step.into_iter().chain([Progress::Line(line)]).collect()
+        };
+        let (ended, log) = job.run(send, tell).await.map_err(|error| {
             EngineError::new(ErrorCode::ColimaFailed, what.clone()).cause(error.to_string())
-        };
-        let program = Colima::new(&self.host)?.program();
-        let (mut log, mut child) = self.spawn(program, command, flags).map_err(|e| own(&e))?;
-        let mut tail = Tail::default();
-        let ended = loop {
-            let ended = tokio::select! {
-                ended = child.wait() => Some(ended.map_err(|error| own(&error))?),
-                () = tokio::time::sleep(READ_LOG_EVERY) => None,
-            };
-            for line in tail
-                .read(&mut log, ended.is_some())
-                .map_err(|error| own(&error))?
-            {
-                if let Some(step) = output::step(&line) {
-                    drop(send.send(Progress::Step(step)).await);
-                }
-                drop(send.send(Progress::Line(line)).await);
-            }
-            if let Some(ended) = ended {
-                break ended;
-            }
-        };
+        })?;
         if ended.success() {
             return Ok(());
         }
-        Err(output::known_failure(&what, &tail.text).unwrap_or_else(|| {
-            let cause = output::last_error(&tail.text);
+        Err(output::known_failure(&what, &log).unwrap_or_else(|| {
+            let cause = output::last_error(&log);
             EngineError::new(ErrorCode::ColimaFailed, what)
                 .cause(cause.unwrap_or_else(|| format!("Colima ended with {ended}")))
                 .fix("Read its log, then try again")
-                .raw(tail.text)
+                .raw(log)
         }))
-    }
-
-    fn spawn(
-        &self,
-        program: &Path,
-        command: &[&str],
-        flags: &[String],
-    ) -> io::Result<(File, tokio::process::Child)> {
-        if let Some(folder) = self.log.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let write = File::create(&self.log)?;
-        let log = File::open(&self.log)?;
-        let child = Command::new(program)
-            .args(command)
-            .args(["--profile", &self.profile])
-            .args(flags)
-            .env("PATH", &self.host.path)
-            .env("COLIMA_HOME", &self.host.colima_home)
-            .env_remove("DOCKER_CONTEXT")
-            .env_remove("DOCKER_HOST")
-            .stdin(self.lock.share()?)
-            .stdout(write.try_clone()?)
-            .stderr(write)
-            // Closing a terminal or pressing ⌃C there must not end it halfway.
-            .process_group(0)
-            .spawn()?;
-        Ok((log, child))
-    }
-}
-
-/// Reads whole lines from a file that grows.
-#[derive(Default)]
-struct Tail {
-    text: String,
-    rest: Vec<u8>,
-}
-
-impl Tail {
-    fn read(&mut self, log: &mut File, last: bool) -> io::Result<Vec<String>> {
-        log.read_to_end(&mut self.rest)?;
-        let whole = if last {
-            self.rest.len()
-        } else {
-            self.rest
-                .iter()
-                .rposition(|byte| *byte == b'\n')
-                .map_or(0, |end| end + 1)
-        };
-        let new: Vec<u8> = self.rest.drain(..whole).collect();
-        let new = String::from_utf8_lossy(&new);
-        self.text.push_str(&new);
-        // A progress bar goes back to the start of its line. Its last state counts.
-        let lines = new
-            .lines()
-            .map(|line| line.rsplit('\r').next().unwrap_or(line));
-        Ok(lines.map(str::to_owned).collect())
     }
 }
 
@@ -703,11 +642,7 @@ mod tests {
             colima_home: Some(colima.home().join("vm")),
             ..crate::Config::default()
         };
-        let env = crate::HostEnv {
-            home: colima.home(),
-            path: None,
-            colima_home: None,
-        };
+        let env = crate::HostEnv::bare(colima.home());
         let host = Arc::new(Host::find(&config, &env));
         let delete = async |profile: &str, data: Data| {
             let wanted = ProfileChange::Delete(data);
@@ -755,11 +690,7 @@ mod tests {
             colima: Some(colima.program()),
             ..crate::Config::default()
         };
-        let env = crate::HostEnv {
-            home: colima.home(),
-            path: None,
-            colima_home: None,
-        };
+        let env = crate::HostEnv::bare(colima.home());
         let host = Host::find(&config, &env);
         let sizes = Sizes {
             cpus: Some(4),

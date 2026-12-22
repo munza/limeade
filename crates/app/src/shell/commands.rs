@@ -30,6 +30,7 @@ pub(super) enum Run {
     AskProfile(Wanted),
     NewProfile,
     Switch(String),
+    Tools,
     Colima,
     CloseNotice,
     Window(fn() -> Box<dyn Action>),
@@ -206,6 +207,7 @@ impl Shell {
         let others = self.profile_names().into_iter().filter(|name| name != here);
         entries.extend(others.map(|name| entry(format!("Switch to {name}"), Run::Switch(name))));
         entries.push(entry("New profile…", Run::NewProfile));
+        entries.push(entry("Tools", Run::Tools));
         entries
     }
 
@@ -303,6 +305,7 @@ impl Shell {
             Run::AskProfile(wanted) => self.ask_profile(wanted, window, cx),
             Run::NewProfile => self.ask_new_profile(window, cx),
             Run::Switch(name) => self.switch_profile(&name, cx),
+            Run::Tools => self.open_tools(window, cx),
             Run::Colima => self.go(Place::Colima, cx),
             Run::Retry => self.source.backend.retry_now(),
             Run::CloseNotice => {

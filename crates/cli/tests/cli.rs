@@ -679,4 +679,17 @@ mod cli {
             .1;
         assert_eq!(code(&last), "last_profile");
     }
+
+    /// Only reads. `tools install` is tested in the engine, where it cannot reach the Homebrew of
+    /// the Mac that runs this.
+    #[tokio::test]
+    async fn lists_the_tools() {
+        let (colima, _docker) = running();
+        let (exit, list) = json(&colima, &["tools"]).await;
+        assert_eq!(exit, 0, "{list}");
+        let tools = list["data"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 4);
+        assert_eq!(tools[0]["name"], "colima");
+        assert_eq!(tools[0]["version"], "0.10.3");
+    }
 }
