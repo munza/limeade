@@ -1,19 +1,24 @@
-use engine::{Container, ProfileState};
+use engine::{Container, Engine, ProfileState};
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, accesskit::Role, base::TestSupportExt, component::IconName,
-    div, prelude::FluentBuilder, px,
+    AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, accesskit::Role, base::TestSupportExt,
+    component::IconName, div, prelude::FluentBuilder, px,
 };
 
 use super::Shell;
 use crate::{
+    nav::Filter,
     theme::Tokens,
-    tree,
-    widgets::{Control, badge, icon_button, status_mark, status_word},
+    when,
+    widgets::{Control, icon_button, status_mark},
 };
 
 impl Shell {
-    pub(super) fn render_content(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
+    pub(super) fn render_content(
+        &self,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
         let body = match self.why_nothing() {
             Some((title, text)) => message(title, text, &Tokens::of(cx)),
             None => match self
@@ -21,8 +26,8 @@ impl Shell {
                 .active_tab()
                 .and_then(|tab| self.container(&tab.id))
             {
-                Some(container) => Self::render_container(container, cx),
-                None => self.render_list(cx),
+                Some(container) => self.render_container(container, cx),
+                None => self.render_list_area(window, cx),
             },
         };
         div()
@@ -32,7 +37,6 @@ impl Shell {
             .flex_col()
             .gap(px(8.))
             .px(px(8.))
-            .pb(px(8.))
             .children(self.render_notice(cx))
             .children(self.render_lost(cx))
             .child(body)
@@ -67,15 +71,20 @@ impl Shell {
         })
     }
 
+    fn lost_text(&self) -> String {
+        let read = self.snapshot.taken_at.map(when::since).unwrap_or_default();
+        format!(
+            "Docker in {} stopped answering. Trying again. This list was read {read} ago.",
+            self.snapshot.profile
+        )
+    }
+
     fn render_lost(&self, cx: &mut Context<'_, Self>) -> Option<impl IntoElement + use<>> {
         let tokens = Tokens::of(cx);
         matches!(self.snapshot.state, ProfileState::Lost { .. }).then(|| {
             bar("lost", &tokens)
                 .aria_label("Docker stopped answering")
-                .child(div().flex_1().min_w_0().child(format!(
-                    "Docker in {} stopped answering. Trying again. The list may be out of date.",
-                    self.snapshot.profile
-                )))
+                .child(div().flex_1().min_w_0().child(self.lost_text()))
                 .child(
                     div()
                         .id("try-now")
@@ -109,122 +118,27 @@ impl Shell {
         })
     }
 
-    fn render_list(&self, cx: &mut Context<'_, Self>) -> AnyElement {
-        let tokens = Tokens::of(cx);
-        let filter = &self.nav.open().filter;
-        let shown = self
-            .order
-            .arrange(&self.projects)
-            .into_iter()
-            .filter(|project| filter.shows(project.name.as_deref()))
-            .collect::<Vec<_>>();
-        if shown.is_empty() {
-            return message("No containers".into(), String::new(), &tokens);
-        }
-        let panels: Vec<_> = shown
-            .into_iter()
-            .map(|project| {
-                let rows: Vec<_> = self
-                    .snapshot
-                    .containers
-                    .iter()
-                    .filter(|container| container.project == project.name)
-                    .map(|container| Self::render_row(container, cx))
-                    .collect();
-                div()
-                    .p(px(4.))
-                    .rounded(px(9.))
-                    .border_1()
-                    .border_color(tokens.line)
-                    .bg(tokens.pane)
-                    .child(
-                        div()
-                            .h(px(42.))
-                            .px(px(10.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(tree::label(project).to_owned()),
-                            )
-                            .child(badge(
-                                format!("{}/{}", project.running, project.total),
-                                &tokens,
-                            )),
-                    )
-                    .children(rows)
-            })
-            .collect();
-        div()
-            .id("list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .children(panels)
-            .into_any_element()
-    }
-
-    fn render_row(container: &Container, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
-        let tokens = Tokens::of(cx);
-        let id = container.id.clone();
-        let hover = tokens.hover;
-        div()
-            .id(gpui_kit::ElementId::Name(
-                format!("row-{}", container.id).into(),
-            ))
-            .test_support()
-            .role(Role::Row)
-            .aria_label(container.name.clone())
-            .h(px(42.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .rounded(px(7.))
-            .hover(move |style| style.bg(hover))
-            .child(status_mark(container.status(), &tokens))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(container.name.clone()),
-            )
-            .child(
-                div()
-                    .text_color(tokens.ink3)
-                    .child(status_word(container.status())),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(container) = this.container(&id).cloned() {
-                    this.open(&container, cx);
-                }
-            }))
-    }
-
-    fn render_container(container: &Container, cx: &mut Context<'_, Self>) -> AnyElement {
+    /// A container's tab. Its logs and stats come here too.
+    fn render_container(&self, container: &Container, cx: &mut Context<'_, Self>) -> AnyElement {
         let tokens = Tokens::of(cx);
         div()
             .id("container")
             .flex_1()
-            .p(px(14.))
+            .min_h_0()
+            .mb(px(8.))
             .flex()
             .flex_col()
-            .gap(px(8.))
             .rounded(px(9.))
             .border_1()
             .border_color(tokens.line)
             .bg(tokens.pane)
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(9.))
+                    .p(px(12.))
                     .child(status_mark(container.status(), &tokens))
                     .child(
                         div()
@@ -234,16 +148,97 @@ impl Shell {
             )
             .child(
                 div()
-                    .text_color(tokens.ink2)
-                    .child(status_word(container.status())),
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .max_w(px(640.))
+                    .child(self.render_fields(container, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_empty(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        let tokens = Tokens::of(cx);
+        if self.nav.open().filter != Filter::All {
+            return message(
+                "No containers in this project".into(),
+                String::new(),
+                &tokens,
+            );
+        }
+        let command = format!(
+            "docker --context {} compose up -d",
+            Engine::docker_context(&self.snapshot.profile)
+        );
+        let copied = command.clone();
+        div()
+            .id("empty")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("No containers in {} yet", self.snapshot.profile)),
             )
             .child(
                 div()
+                    .text_color(tokens.ink2)
+                    .child("Start a Compose project from its folder:"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .py(px(5.))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(tokens.line)
+                    .bg(tokens.pane)
                     .font_family(tokens.mono_font.clone())
                     .text_size(tokens.mono_size)
-                    .text_color(tokens.ink3)
-                    .child(container.image.clone()),
+                    .child(command)
+                    .child(
+                        icon_button("copy-command", IconName::Copy, "Copy command", true, cx)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                            }),
+                    ),
             )
+            .into_any_element()
+    }
+
+    /// The list, with the details beside it, or over it in a narrow window.
+    fn render_list_area(&self, window: &Window, cx: &mut Context<'_, Self>) -> AnyElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(self.render_project_panel(cx))
+                    .child(if self.items.is_empty() {
+                        self.render_empty(cx)
+                    } else {
+                        self.render_list(cx)
+                    }),
+            )
+            .children(self.render_details(window, cx))
             .into_any_element()
     }
 }

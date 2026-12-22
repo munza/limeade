@@ -50,6 +50,12 @@ impl EngineError {
             .fix("Install Colima, or set `colima` in the config file to its full path")
     }
 
+    /// The work ended without an answer, as when the app is closing.
+    #[must_use]
+    pub fn stopped() -> Self {
+        Self::new(ErrorCode::DockerUnreachable, "The request was stopped").fix("Try again")
+    }
+
     pub(crate) fn cause(mut self, cause: impl Into<String>) -> Self {
         self.cause = Some(cause.into());
         self

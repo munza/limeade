@@ -1,5 +1,7 @@
 //! Sizes from `docs/DESIGN.md`, in logical pixels.
 
+use engine::Port;
+
 pub const SIDEBAR: f32 = 236.0;
 pub const SIDEBAR_MIN: f32 = 200.0;
 pub const SIDEBAR_MAX: f32 = 400.0;
@@ -18,6 +20,28 @@ pub fn sidebar_width(wanted: f32, window: f32) -> f32 {
     } else {
         SIDEBAR
     }
+}
+
+pub const DETAILS: f32 = 288.;
+/// Narrower lists leave the image out.
+pub const SHOW_IMAGE: f32 = 640.;
+
+/// The ports that can be opened in a browser, each once.
+#[must_use]
+pub fn open_ports(ports: &[Port]) -> Vec<u16> {
+    let mut open: Vec<u16> = ports
+        .iter()
+        .filter(|port| port.protocol == "tcp")
+        .filter_map(|port| port.public)
+        .collect();
+    open.sort_unstable();
+    open.dedup();
+    open
+}
+
+#[must_use]
+pub fn url(port: u16) -> String {
+    format!("http://localhost:{port}")
 }
 
 #[cfg(test)]

@@ -12,7 +12,10 @@ mod common;
 use std::{path::Path, sync::Arc};
 
 use colima_gui::{saved::Saved, theme::Tokens};
-use gpui_kit::{HeadlessAppContext, WindowAppearance, px, size, test::TestWindowExt};
+use gpui_kit::{
+    HeadlessAppContext, WindowAppearance, px, size,
+    test::{TestQueryExt, TestWindowExt},
+};
 use tokio::sync::watch;
 
 fn main() {
@@ -25,12 +28,40 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    for (name, appearance, width, hidden) in [
-        ("list-dark", WindowAppearance::Dark, 1200., false),
-        ("list-light", WindowAppearance::Light, 1200., false),
-        ("list-narrow", WindowAppearance::Dark, 900., false),
-        ("list-hidden", WindowAppearance::Light, 900., true),
-    ] {
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 7] = [
+        ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
+        ("list-light", WindowAppearance::Light, 1200., false, &[]),
+        (
+            "list-narrow",
+            WindowAppearance::Dark,
+            900.,
+            false,
+            &["shop-server-1"],
+        ),
+        ("list-hidden", WindowAppearance::Light, 900., true, &[]),
+        (
+            "project",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["fix_102"],
+        ),
+        (
+            "details",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["shop", "shop-server-1", "Show PORT"],
+        ),
+        (
+            "tab",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["shop-server-1", "Open in a tab"],
+        ),
+    ];
+    for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
             Arc::new(gpui_kit::assets::Assets),
@@ -60,6 +91,15 @@ fn main() {
             window.render_frame(cx);
         })
         .expect("the window is open");
+        for label in clicks {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let center = window.find_by_label(label).bounds().center();
+                window.drag(center, center, cx);
+            })
+            .expect("the window is open");
+            cx.run_until_parked();
+        }
         cx.run_until_parked();
         let picture = cx
             .capture_screenshot(window)

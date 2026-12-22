@@ -30,6 +30,8 @@ pub struct Project {
     pub ticket: Option<String>,
     pub running: usize,
     pub total: usize,
+    pub looping: usize,
+    pub unhealthy: usize,
     /// The worst status inside it, without the projects nested in it.
     pub status: ContainerStatus,
 }
@@ -42,6 +44,8 @@ impl Project {
             ticket: None,
             running: 0,
             total: 0,
+            looping: 0,
+            unhealthy: 0,
             status: ContainerStatus::Stopped,
         }
     }
@@ -81,7 +85,10 @@ impl Grouping {
                 .or_insert_with(|| Project::empty(name));
             project.total += 1;
             project.running += usize::from(container.state == ContainerState::Running);
-            project.status = project.status.min(container.status());
+            let status = container.status();
+            project.looping += usize::from(status == ContainerStatus::Looping);
+            project.unhealthy += usize::from(status == ContainerStatus::Unhealthy);
+            project.status = project.status.min(status);
         }
         let mut parents = Vec::new();
         for project in found.values_mut() {

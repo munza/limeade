@@ -4,13 +4,14 @@ use std::{path::PathBuf, sync::Arc};
 
 use colima_gui::{actions, saved::Saved, shell::Shell, source::Source};
 use engine::{
-    Config, Container, ContainerState, Engine, Group, Health, HostEnv, Loop, Port, ProfileState,
-    Snapshot,
+    Config, Container, ContainerDetails, ContainerState, Engine, EngineError, Group, Health,
+    HostEnv, Loop, Port, ProfileState, Secret, Snapshot, Variable,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, Size, Task, WindowBounds,
     WindowOptions,
 };
+use time::{Duration, OffsetDateTime};
 use tokio::sync::watch;
 
 pub(crate) fn container(project: Option<&str>, service: &str, state: ContainerState) -> Container {
@@ -29,9 +30,10 @@ pub(crate) fn container(project: Option<&str>, service: &str, state: ContainerSt
         } else {
             Loop::No
         },
-        exit_code: (state == ContainerState::Exited).then_some(1),
-        started_at: None,
-        finished_at: None,
+        exit_code: (state != ContainerState::Running).then_some(1),
+        started_at: Some(OffsetDateTime::now_utc() - Duration::hours(3)),
+        finished_at: (state != ContainerState::Running)
+            .then(|| OffsetDateTime::now_utc() - Duration::minutes(5)),
         ports: vec![],
         mounts: vec![],
         networks: vec![],
@@ -89,6 +91,21 @@ pub(crate) fn engine() -> Engine {
     Engine::new(&config, &env).expect("the pattern is right")
 }
 
+const SECRET: &str = "marked-secret-value";
+
+fn details(_: &str) -> Result<ContainerDetails, EngineError> {
+    let variable = |name: &str, value: &str| Variable {
+        name: name.into(),
+        value: Secret::new(value),
+    };
+    Ok(ContainerDetails {
+        environment: vec![variable("PASSWORD", SECRET), variable("PORT", "5000")],
+        command: vec!["node".into(), "server.js".into()],
+        restart_policy: Some("unless-stopped".into()),
+        restart_count: 0,
+    })
+}
+
 pub(crate) type Opening = Task<gpui_kit::Result<(AnyWindowHandle, Entity<Shell>)>>;
 
 pub(crate) fn open(
@@ -110,7 +127,7 @@ pub(crate) fn open(
         ..WindowOptions::default()
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
-        let source = Source::fixed(engine(), snapshots);
+        let source = Source::fixed(engine(), snapshots, details);
         cx.new(|cx| Shell::new(source, saved, saved_path, None, window, cx))
     })
 }

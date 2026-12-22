@@ -66,6 +66,12 @@ mod window {
             });
         }
 
+        /// Opens a container's tab.
+        fn open(&mut self, label: &str) {
+            self.click(label);
+            self.click("Open in a tab");
+        }
+
         fn press(&mut self, key: &str) {
             self.act(|window, cx| window.press(key, cx));
         }
@@ -106,9 +112,9 @@ mod window {
     #[gpui_kit::test]
     fn opens_closes_and_reopens_tabs(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
-        app.click("shop-server-1");
+        app.open("shop-server-1");
         app.press("ctrl-1");
-        app.click("shop-db-1");
+        app.open("shop-db-1");
         assert!(app.shows("shop / server") && app.shows("shop / db"));
         app.press("cmd-shift-[");
         assert!(matches!(app.here(), Place::Container(tab) if tab.name == "shop / server"));
@@ -131,7 +137,7 @@ mod window {
     #[gpui_kit::test]
     fn a_removed_container_closes_its_tab_and_says_so(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
-        app.click("shop-db-1");
+        app.open("shop-db-1");
         let left = containers()
             .into_iter()
             .filter(|c| c.name != "shop-db-1")
@@ -188,7 +194,7 @@ mod window {
         let path = folder.path().join("state.toml");
         let mut app = Opened::new(Saved::default(), Some(path.clone()), cx);
         app.click("shop");
-        app.click("shop-db-1");
+        app.open("shop-db-1");
         app.click("Hide nested projects");
         app.cx
             .executor()
@@ -219,5 +225,96 @@ mod window {
         cx.update(|_| {});
         cx.run_until_parked();
         assert!(Saved::load(&path).sidebar_hidden);
+    }
+
+    #[gpui_kit::test]
+    fn details_open_beside_the_list_and_close(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-server-1");
+        assert!(app.shows("Details of shop-server-1"));
+        assert_eq!(
+            app.here(),
+            Place::List(Filter::All),
+            "details are not a step"
+        );
+        app.click("shop-db-1");
+        assert!(app.shows("Details of shop-db-1"));
+        app.press("escape");
+        assert!(!app.shows("Details of shop-db-1"));
+        app.click("shop-db-1");
+        app.click("blog");
+        assert!(!app.shows("Details of shop-db-1"), "it is not in this list");
+    }
+
+    #[gpui_kit::test]
+    fn a_double_click_opens_the_tab(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        let id = gpui_kit::ElementId::Name("row-id-shop-db-1".into());
+        app.act(|window, cx| window.double_click(id, cx));
+        assert!(matches!(app.here(), Place::Container(tab) if tab.name == "shop / db"));
+    }
+
+    #[gpui_kit::test]
+    fn one_environment_value_shows_at_a_time(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-server-1");
+        app.click("Show PASSWORD");
+        assert!(app.shows("Hide PASSWORD") && app.shows("Show PORT"));
+        app.click("Show PORT");
+        assert!(app.shows("Show PASSWORD") && app.shows("Hide PORT"));
+        app.click("shop-db-1");
+        assert!(app.shows("Show PORT"), "another container starts hidden");
+    }
+
+    #[gpui_kit::test]
+    fn stopped_projects_start_folded_and_stay_as_they_are(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        assert!(!app.shows("archive-web-1"));
+        app.click("archive containers");
+        assert!(app.shows("archive-web-1"));
+        app.click("blog containers");
+        assert!(!app.shows("blog-web-1"));
+        app.send.send(snapshot(containers())).unwrap();
+        app.cx.run_until_parked();
+        assert!(app.shows("archive-web-1") && !app.shows("blog-web-1"));
+    }
+
+    #[gpui_kit::test]
+    fn a_removed_container_closes_its_details(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-db-1");
+        let left = containers()
+            .into_iter()
+            .filter(|c| c.name != "shop-db-1")
+            .collect();
+        app.send.send(snapshot(left)).unwrap();
+        app.cx.run_until_parked();
+        assert!(!app.shows("Details of shop-db-1"));
+        assert!(app.shows("shop / db was removed"));
+    }
+
+    #[gpui_kit::test]
+    fn only_the_lines_in_view_are_drawn(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        let many = (0..500)
+            .map(|n| container(Some("big"), &format!("s{n:03}"), ContainerState::Running))
+            .collect();
+        app.send.send(snapshot(many)).unwrap();
+        app.cx.run_until_parked();
+        assert!(app.shows("big-s000-1"));
+        assert!(!app.shows("big-s400-1"));
+    }
+
+    #[gpui_kit::test]
+    fn no_containers_shows_the_command(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.send.send(snapshot(vec![])).unwrap();
+        app.cx.run_until_parked();
+        app.click("Copy command");
+        let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(
+            copied.as_deref(),
+            Some("docker --context colima compose up -d")
+        );
     }
 }

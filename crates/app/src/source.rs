@@ -1,17 +1,31 @@
 //! Where the window gets its data. The engine runs on Tokio threads; GPUI only reads channels.
 
-use std::io;
+use std::{fmt, future::Future, io, pin::Pin};
 
-use engine::{Engine, Snapshot, Watch};
+use engine::{ContainerDetails, Engine, EngineError, Snapshot, Watch};
 use tokio::{runtime::Runtime, sync::watch};
 
-#[derive(Debug)]
+pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, EngineError>>>>;
+type FixedDetails = Box<dyn Fn(&str) -> Result<ContainerDetails, EngineError>>;
+
 pub struct Source {
     pub engine: Engine,
     pub snapshots: watch::Receiver<Snapshot>,
-    watch: Option<Watch>,
-    // Last, so that the watch ends before its runtime.
-    _runtime: Option<Runtime>,
+    from: From,
+}
+
+enum From {
+    /// The watch comes first, so that it ends before its runtime.
+    Live(Watch, Runtime),
+    Fixed(FixedDetails),
+}
+
+impl fmt::Debug for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Source")
+            .field("engine", &self.engine)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Source {
@@ -25,29 +39,41 @@ impl Source {
             let _inside = runtime.enter();
             engine.watch(profile)
         };
-        let snapshots = watch.snapshots();
         Ok(Self {
             engine,
-            snapshots,
-            watch: Some(watch),
-            _runtime: Some(runtime),
+            snapshots: watch.snapshots(),
+            from: From::Live(watch, runtime),
         })
     }
 
     /// Shows what a test sends.
-    #[must_use]
-    pub fn fixed(engine: Engine, snapshots: watch::Receiver<Snapshot>) -> Self {
+    pub fn fixed(
+        engine: Engine,
+        snapshots: watch::Receiver<Snapshot>,
+        details: impl Fn(&str) -> Result<ContainerDetails, EngineError> + 'static,
+    ) -> Self {
         Self {
             engine,
             snapshots,
-            watch: None,
-            _runtime: None,
+            from: From::Fixed(Box::new(details)),
         }
     }
 
     pub fn retry_now(&self) {
-        if let Some(watch) = &self.watch {
+        if let From::Live(watch, _) = &self.from {
             watch.retry_now();
+        }
+    }
+
+    pub fn details(&self, id: &str) -> Answer<ContainerDetails> {
+        match &self.from {
+            From::Fixed(details) => Box::pin(std::future::ready(details(id))),
+            From::Live(watch, runtime) => {
+                let client = watch.client();
+                let id = id.to_owned();
+                let task = runtime.spawn(async move { client?.details(&id).await });
+                Box::pin(async move { task.await.unwrap_or_else(|_| Err(EngineError::stopped())) })
+            }
         }
     }
 }

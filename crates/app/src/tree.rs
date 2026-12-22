@@ -116,6 +116,8 @@ mod tests {
             ticket: parent.map(|_| format!("ticket {name}")),
             running,
             total: 2,
+            looping: 0,
+            unhealthy: 0,
             status: if running > 0 {
                 ContainerStatus::Running
             } else {

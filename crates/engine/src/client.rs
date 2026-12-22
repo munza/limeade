@@ -1,3 +1,5 @@
+use std::fmt;
+
 use time::OffsetDateTime;
 
 use crate::{
@@ -7,7 +9,7 @@ use crate::{
 };
 
 /// A connection to one profile, for a few reads.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Client {
     connection: Connection,
 }
@@ -15,15 +17,48 @@ pub struct Client {
 /// What the container list leaves out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerDetails {
-    /// Only the names: values often hold passwords.
-    pub environment_names: Vec<String>,
+    /// Sorted by name.
+    pub environment: Vec<Variable>,
     pub command: Vec<String>,
     pub restart_policy: Option<String>,
     /// Since the container was created. It never resets.
     pub restart_count: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variable {
+    pub name: String,
+    pub value: Secret,
+}
+
+/// Text that often holds a password. It cannot get into a log or a message by accident: only
+/// [`Secret::reveal`] gives it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    #[must_use]
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(hidden)")
+    }
+}
+
 impl Client {
+    pub(crate) fn new(connection: Connection) -> Self {
+        Self { connection }
+    }
+
     pub(crate) async fn open(host: &Host, profile: &str) -> Result<Self, EngineError> {
         match watch::target(host, profile).await? {
             Target::Socket(socket) => Ok(Self {

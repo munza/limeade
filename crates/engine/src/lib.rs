@@ -19,7 +19,7 @@ mod watch;
 
 use std::{sync::Arc, time::Duration};
 
-pub use client::{Client, ContainerDetails};
+pub use client::{Client, ContainerDetails, Secret, Variable};
 pub use colima::Profile;
 pub use config::Config;
 pub use error::{EngineError, ErrorCode};
@@ -77,6 +77,15 @@ impl Engine {
     #[must_use]
     pub fn projects(&self, containers: &[Container]) -> Vec<Project> {
         self.grouping.projects(containers)
+    }
+
+    /// The Docker context that Colima makes for a profile, for commands the user can copy.
+    #[must_use]
+    pub fn docker_context(profile: &str) -> String {
+        match profile {
+            "default" => "colima".into(),
+            other => format!("colima-{other}"),
+        }
     }
 
     pub async fn profiles(&self) -> Result<Vec<Profile>, EngineError> {

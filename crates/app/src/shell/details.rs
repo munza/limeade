@@ -1,0 +1,358 @@
+use engine::{Container, ContainerDetails, ContainerStatus, EngineError, Mount};
+use gpui_kit::{
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role,
+    base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
+};
+
+use super::Shell;
+use crate::{
+    layout,
+    nav::{Filter, Place},
+    theme::Tokens,
+    when,
+    widgets::{icon_button, link, status_mark, status_word},
+};
+
+/// The container whose details are at the right of the list.
+#[derive(Debug, Clone)]
+pub(super) struct Selected {
+    pub(super) id: String,
+    pub(super) title: String,
+}
+
+/// What was read for the container in view. Dropped as soon as another one is shown, because it
+/// holds environment values.
+pub(super) struct Loaded {
+    id: String,
+    answer: Option<Result<ContainerDetails, EngineError>>,
+    /// The one variable whose value is visible.
+    revealed: Option<String>,
+    _reading: Task<()>,
+}
+
+impl Shell {
+    pub(super) fn select(&mut self, container: &Container, cx: &mut Context<'_, Self>) {
+        self.selected = Some(Selected {
+            id: container.id.clone(),
+            title: self.title(container),
+        });
+        self.refresh(cx);
+    }
+
+    pub(super) fn close_details(&mut self, cx: &mut Context<'_, Self>) {
+        self.selected = None;
+        self.refresh(cx);
+    }
+
+    /// Reads the details of the container in view, and forgets those of any other.
+    pub(super) fn sync_details(&mut self, cx: &mut Context<'_, Self>) {
+        let tab = self.nav.active_tab().map(|tab| tab.id.clone());
+        let id = tab.or_else(|| self.selected.as_ref().map(|selected| selected.id.clone()));
+        let Some(id) = id.filter(|id| self.container(id).is_some()) else {
+            self.loaded = None;
+            return;
+        };
+        if self.loaded.as_ref().is_some_and(|loaded| loaded.id == id) {
+            return;
+        }
+        let answer = self.source.details(&id);
+        let reading = cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let updated = this.update(cx, |this, cx| {
+                if let Some(loaded) = &mut this.loaded {
+                    loaded.answer = Some(answer);
+                    cx.notify();
+                }
+            });
+            if updated.is_err() {
+                tracing::debug!("details came after the window closed");
+            }
+        });
+        self.loaded = Some(Loaded {
+            id,
+            answer: None,
+            revealed: None,
+            _reading: reading,
+        });
+    }
+
+    pub(super) fn render_details(
+        &self,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let tokens = Tokens::of(cx);
+        let selected = self.selected.as_ref()?;
+        let container = self.container(&selected.id)?;
+        let over = !self.details_fit(window);
+        let id = container.id.clone();
+        Some(
+            div()
+                .id("details")
+                .test_support()
+                .role(Role::Complementary)
+                .aria_label(format!("Details of {}", container.name))
+                .occlude()
+                .w(px(layout::DETAILS))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .rounded(px(9.))
+                .border_1()
+                .border_color(tokens.line)
+                .bg(tokens.pane)
+                .when(over, |pane| {
+                    pane.absolute().top_0().bottom(px(8.)).right_0().shadow_lg()
+                })
+                .when(!over, |pane| pane.mb(px(8.)))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .pl(px(12.))
+                        .pr(px(6.))
+                        .pt(px(8.))
+                        .child(status_mark(container.status(), &tokens))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.name(container)),
+                        )
+                        .child(
+                            icon_button(
+                                "close-details",
+                                IconName::Close,
+                                "Close details (Esc)",
+                                true,
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.close_details(cx))),
+                        ),
+                )
+                .child(div().flex_none().flex().px(px(12.)).py(px(8.)).child(
+                    link("open-tab", "Open in a tab", cx).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(container) = this.container(&id).cloned() {
+                                this.open(&container, cx);
+                            }
+                        },
+                    )),
+                ))
+                .child(self.render_fields(container, cx))
+                .into_any_element(),
+        )
+    }
+
+    /// Everything about one container, in the details and in its tab.
+    pub(super) fn render_fields(
+        &self,
+        container: &Container,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let tokens = Tokens::of(cx);
+        let mono = |text: String| {
+            div()
+                .font_family(tokens.mono_font.clone())
+                .text_size(tokens.mono_size)
+                .child(text)
+        };
+        let mut fields = vec![
+            field("Status", &tokens).child(value().child(state(container))),
+            field("Image", &tokens).child(value().child(mono(container.image.clone()))),
+        ];
+        let ports = layout::open_ports(&container.ports);
+        if !ports.is_empty() {
+            fields.push(
+                field("Ports", &tokens).child(value().flex().flex_col().children(
+                    ports.into_iter().map(|port| {
+                        div().flex().child(
+                            link(("port", usize::from(port)), format!("localhost:{port}"), cx)
+                                .on_click(move |_, _, cx| cx.open_url(&layout::url(port))),
+                        )
+                    }),
+                )),
+            );
+        }
+        if let Some(name) = container.project.clone() {
+            let to = Place::List(Filter::Project(name.clone()));
+            fields.push(
+                field("Project", &tokens).child(
+                    value().flex().child(
+                        link("project", name, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.go(to.clone(), cx))),
+                    ),
+                ),
+            );
+        }
+        let mounts = |keep: fn(&Mount) -> bool| {
+            let from = |mount: &Mount| {
+                mount
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| self.short_path(mount.source.as_ref()))
+            };
+            container
+                .mounts
+                .iter()
+                .filter(|mount| keep(mount))
+                .map(|mount| mono(format!("{} → {}", from(mount), mount.destination)))
+                .collect::<Vec<_>>()
+        };
+        for (label, lines) in [
+            ("Volumes", mounts(|mount| mount.name.is_some())),
+            ("Folders", mounts(|mount| mount.name.is_none())),
+            (
+                "Networks",
+                container.networks.iter().cloned().map(mono).collect(),
+            ),
+        ] {
+            if !lines.is_empty() {
+                let lines = value().flex().flex_col().gap(px(4.)).children(lines);
+                fields.push(field(label, &tokens).child(lines));
+            }
+        }
+        let read = self
+            .loaded
+            .as_ref()
+            .filter(|loaded| loaded.id == container.id);
+        match read.and_then(|loaded| loaded.answer.as_ref()) {
+            Some(Ok(details)) => {
+                if let Some(policy) = &details.restart_policy {
+                    fields.push(field("Restarts", &tokens).child(value().child(policy.clone())));
+                }
+                if !details.command.is_empty() {
+                    let command = mono(details.command.join(" "));
+                    fields.push(field("Command", &tokens).child(value().child(command)));
+                }
+                fields.extend(self.render_environment(details, cx));
+            }
+            Some(Err(error)) => {
+                fields.push(div().text_color(tokens.bad).child(match &error.cause {
+                    Some(cause) => format!("{}. {cause}", error.message),
+                    None => error.message.clone(),
+                }))
+            }
+            None => fields.push(div().text_color(tokens.ink3).child("Reading…")),
+        }
+        div()
+            .id("fields")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(12.))
+            .pb(px(12.))
+            .pt(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .children(fields)
+            .into_any_element()
+    }
+
+    fn render_environment(
+        &self,
+        details: &ContainerDetails,
+        cx: &mut Context<'_, Self>,
+    ) -> Vec<Div> {
+        let tokens = Tokens::of(cx);
+        if details.environment.is_empty() {
+            return vec![];
+        }
+        let revealed = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.revealed.clone());
+        let mut lines = vec![
+            div()
+                .pt(px(8.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Environment"),
+        ];
+        lines.extend(
+            details
+                .environment
+                .iter()
+                .enumerate()
+                .map(|(index, variable)| {
+                    let shown = revealed.as_ref() == Some(&variable.name);
+                    let name = variable.name.clone();
+                    let (eye, verb) = if shown {
+                        (IconName::EyeOff, "Hide")
+                    } else {
+                        (IconName::Eye, "Show")
+                    };
+                    let text: SharedString = if shown {
+                        variable.value.reveal().to_owned().into()
+                    } else {
+                        "••••••••".into()
+                    };
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().text_color(tokens.ink3).child(variable.name.clone()))
+                                .child(
+                                    div()
+                                        .font_family(tokens.mono_font.clone())
+                                        .text_size(tokens.mono_size)
+                                        .child(text),
+                                ),
+                        )
+                        .child(
+                            icon_button(("reveal", index), eye, verb, true, cx)
+                                .aria_label(format!("{verb} {}", variable.name))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(loaded) = &mut this.loaded {
+                                        loaded.revealed = (!shown).then(|| name.clone());
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                }),
+        );
+        lines
+    }
+}
+
+fn field(label: &'static str, tokens: &Tokens) -> Div {
+    div().flex().gap(px(10.)).child(
+        div()
+            .w(px(76.))
+            .flex_none()
+            .text_color(tokens.ink3)
+            .child(label),
+    )
+}
+
+fn value() -> Div {
+    div().flex_1().min_w_0()
+}
+
+/// The status in words, with how long it has been so.
+fn state(container: &Container) -> String {
+    let word = status_word(container.status());
+    let ago = container.finished_at.map(when::since);
+    match (container.status(), container.exit_code, ago) {
+        (ContainerStatus::Stopped, Some(code), Some(ago)) => format!("Exited {code}, {ago} ago"),
+        (ContainerStatus::Looping, Some(code), Some(ago)) => {
+            format!("{word}, last exit {ago} ago with code {code}")
+        }
+        (ContainerStatus::Running | ContainerStatus::Unhealthy, ..) => {
+            match container.started_at.map(when::since) {
+                Some(length) => format!("{word}, up {length}"),
+                None => word.to_owned(),
+            }
+        }
+        _ => word.to_owned(),
+    }
+}

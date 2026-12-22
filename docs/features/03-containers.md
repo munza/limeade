@@ -27,3 +27,10 @@
 - 500 containers scroll smoothly.
 - The looping container has the loop mark, not the running one, also between two exits.
 - A removed container closes its details and tab, with a message that says so.
+
+## As built
+
+- A row shows the service's name, or the rest of the container's name when several containers share a service.
+- One environment value is visible at a time. Showing another hides the first. In the engine they are a `Secret`, which prints as `Secret(hidden)`.
+- `colimactl projects` also reports `looping` and `unhealthy` counts.
+- Folds in the list are not saved.

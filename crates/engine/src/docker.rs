@@ -19,7 +19,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     Compose, Container, ContainerDetails, ContainerState, EngineError, ErrorCode, Health,
-    LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, logs::LineBuffer,
+    LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, Secret, Variable, logs::LineBuffer,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -114,16 +114,22 @@ impl Connection {
             .map_err(|_elapsed| no_answer(LIST_TIMEOUT))?
             .map_err(|error| failed("The container could not be read", &error))?;
         let config = inspected.config.unwrap_or_default();
-        let mut environment_names: Vec<String> = config
+        let mut environment: Vec<Variable> = config
             .env
             .unwrap_or_default()
             .iter()
-            .filter_map(|variable| variable.split('=').next().map(str::to_owned))
+            .map(|variable| {
+                let (name, value) = variable.split_once('=').unwrap_or((variable, ""));
+                Variable {
+                    name: name.to_owned(),
+                    value: Secret::new(value),
+                }
+            })
             .collect();
-        environment_names.sort();
+        environment.sort_by(|a, b| a.name.cmp(&b.name));
         let policy = inspected.host_config.and_then(|host| host.restart_policy);
         Ok(ContainerDetails {
-            environment_names,
+            environment,
             command: inspected
                 .path
                 .into_iter()

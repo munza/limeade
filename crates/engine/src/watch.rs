@@ -9,7 +9,7 @@ use tokio::{
 };
 
 use crate::{
-    Container, EngineError, ErrorCode, Host, ProfileState, Snapshot,
+    Client, Container, EngineError, ErrorCode, Host, ProfileState, Snapshot,
     colima::Colima,
     docker::{self, Change, Connection, DetailsCache, Listed},
     looping::{LoopFacts, LoopTracker},
@@ -53,6 +53,7 @@ impl Default for Timings {
 #[derive(Debug)]
 pub struct Watch {
     snapshots: watch::Receiver<Snapshot>,
+    connection: watch::Receiver<Option<Connection>>,
     retry: Arc<Notify>,
     task: JoinHandle<()>,
 }
@@ -60,17 +61,20 @@ pub struct Watch {
 impl Watch {
     pub(crate) fn start(host: Arc<Host>, profile: &str, timings: Timings) -> Self {
         let (sender, snapshots) = watch::channel(empty(profile, ProfileState::Connecting));
+        let (connected, connection) = watch::channel(None);
         let retry = Arc::new(Notify::new());
         let watcher = Watcher {
             host,
             profile: profile.to_owned(),
             timings,
             sender,
+            connected,
             retry: Arc::clone(&retry),
             loops: LoopTracker::new(Instant::now()),
         };
         Self {
             snapshots,
+            connection,
             retry,
             task: tokio::spawn(watcher.run()),
         }
@@ -80,6 +84,15 @@ impl Watch {
     #[must_use]
     pub fn snapshots(&self) -> watch::Receiver<Snapshot> {
         self.snapshots.clone()
+    }
+
+    /// Reads and acts through the connection that is already open, and fails while there is none.
+    pub fn client(&self) -> Result<Client, EngineError> {
+        let connection = self.connection.borrow().clone();
+        connection.map(Client::new).ok_or_else(|| {
+            EngineError::new(ErrorCode::DockerUnreachable, "Docker is not connected")
+                .fix("Try again when the profile is running")
+        })
     }
 
     /// Try to connect now instead of at the next planned attempt.
@@ -183,6 +196,7 @@ struct Watcher {
     profile: String,
     timings: Timings,
     sender: watch::Sender<Snapshot>,
+    connected: watch::Sender<Option<Connection>>,
     retry: Arc<Notify>,
     loops: LoopTracker,
 }
@@ -257,6 +271,7 @@ impl Watcher {
             Ok(connection) => connection,
             Err(error) => return (false, error),
         };
+        self.connected.send_replace(Some(connection.clone()));
         self.loops.reconnected(Instant::now());
         let mut session = Session {
             watcher: self,
@@ -265,7 +280,9 @@ impl Watcher {
             listed: None,
         };
         let error = session.run().await;
-        (session.listed.is_some(), error)
+        let listed = session.listed.is_some();
+        self.connected.send_replace(None);
+        (listed, error)
     }
 }
 

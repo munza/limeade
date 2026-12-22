@@ -98,3 +98,18 @@ pub(crate) fn icon_button(
         })
         .child(icon(name))
 }
+
+pub(crate) fn link(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> Control {
+    let text = text.into();
+    div()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::accesskit::Role::Link)
+        .aria_label(text.clone())
+        .min_w_0()
+        .truncate()
+        .text_color(Tokens::of(cx).link)
+        .cursor_pointer()
+        .hover(gpui_kit::Styled::underline)
+        .child(text)
+}

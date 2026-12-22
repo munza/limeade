@@ -1,24 +1,31 @@
 //! The window: sidebar, tab bar and content.
 
+mod containers;
 mod content;
+mod details;
 mod sidebar;
 mod tabs;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
 use engine::{Container, ContainerStatus, ProfileState, Project, Snapshot};
 use gpui_kit::{
-    AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, Styled, Subscription, Task, Window, div,
+    AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
+    ListState, ParentElement, Render, Styled, Subscription, Task, Window, div, px,
 };
 
+use details::{Loaded, Selected};
+
 use crate::{
-    actions::{CloseTab, GoBack, GoForward, GoToTab, NextTab, PreviousTab, ToggleSidebar},
+    actions::{
+        CloseDetails, CloseTab, GoBack, GoForward, GoToTab, NextTab, PreviousTab, ToggleSidebar,
+    },
     layout,
+    list::{self, Item},
     nav::{Filter, Nav, Place, Stop, Tab},
     saved::{Saved, WindowSize},
     source::Source,
@@ -27,6 +34,7 @@ use crate::{
 };
 
 const SAVE_AFTER: Duration = Duration::from_millis(500);
+const CLOCK: Duration = Duration::from_secs(30);
 
 pub struct Shell {
     source: Source,
@@ -39,9 +47,21 @@ pub struct Shell {
     saved_path: Option<PathBuf>,
     /// Something the user should know once, such as a config that could not be read.
     notice: Option<String>,
+    items: Vec<Item>,
+    /// The filter that `items` was made with.
+    listed: Filter,
+    home: PathBuf,
+    list: ListState,
+    names: BTreeMap<String, String>,
+    /// Projects folded in the list. Separate from the sidebar's folds, and not saved.
+    list_folds: BTreeSet<Option<String>>,
+    seen: BTreeSet<Option<String>>,
+    selected: Option<Selected>,
+    loaded: Option<Loaded>,
     focus: FocusHandle,
     saving: Option<Task<()>>,
     _following: Task<()>,
+    _clock: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,6 +108,15 @@ impl Shell {
                 }
             }
         });
+        // Texts such as "3 min" go out of date on their own.
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CLOCK).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
         let snapshot = source.snapshots.borrow().clone();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -101,9 +130,19 @@ impl Shell {
             saved,
             saved_path,
             notice,
+            items: vec![],
+            listed: Filter::All,
+            home: std::env::home_dir().unwrap_or_default(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            names: BTreeMap::new(),
+            list_folds: BTreeSet::new(),
+            seen: BTreeSet::new(),
+            selected: None,
+            loaded: None,
             focus,
             saving: None,
             _following: following,
+            _clock: clock,
             _subscriptions: subscriptions,
         };
         shell.show(snapshot, cx);
@@ -119,18 +158,99 @@ impl Shell {
         self.snapshot = snapshot;
         self.projects = self.source.engine.projects(&self.snapshot.containers);
         self.order.update(&self.projects);
+        self.names = list::names(&self.snapshot.containers);
         // In any other state an empty list says nothing about what exists.
         if self.snapshot.state == ProfileState::Connected {
+            for project in &self.projects {
+                if self.seen.insert(project.name.clone())
+                    && project.status == ContainerStatus::Stopped
+                {
+                    self.list_folds.insert(project.name.clone());
+                }
+            }
             let containers = self.snapshot.containers.clone();
-            let gone = self
-                .nav
-                .drop_missing(|id| containers.iter().any(|c| c.id == id));
+            let exists = |id: &str| containers.iter().any(|c| c.id == id);
+            let mut gone = self.nav.drop_missing(exists);
+            if let Some(selected) = self.selected.take_if(|selected| !exists(&selected.id))
+                && !gone.contains(&selected.title)
+            {
+                gone.push(selected.title);
+            }
             if !gone.is_empty() {
                 self.notice = Some(format!("{} was removed", gone.join(", ")));
                 self.save_soon(cx);
             }
         }
+        self.refresh(cx);
+    }
+
+    /// Brings what is derived from the snapshot and the place up to date.
+    fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        let filter = self.nav.open().filter.clone();
+        let hidden = |id: &str| {
+            self.container(id)
+                .is_none_or(|container| !filter.shows(container.project.as_deref()))
+        };
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|selected| hidden(&selected.id))
+        {
+            self.selected = None;
+        }
+        let items = list::items(
+            &self.order.arrange(&self.projects),
+            &self.snapshot.containers,
+            &filter,
+            &self.list_folds,
+        );
+        if self.listed != filter {
+            self.list.reset(items.len());
+            self.listed = filter;
+        } else if let Some((old, new)) = list::change(&self.items, &items) {
+            self.list.splice(old, new);
+        }
+        self.items = items;
+        self.sync_details(cx);
         cx.notify();
+    }
+
+    fn name(&self, container: &Container) -> String {
+        self.names
+            .get(&container.id)
+            .unwrap_or(&container.name)
+            .clone()
+    }
+
+    fn is_lost(&self) -> bool {
+        matches!(self.snapshot.state, ProfileState::Lost { .. })
+    }
+
+    /// With the user's home folder as `~`.
+    fn short_path(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.home) {
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => path.display().to_string(),
+        }
+    }
+
+    /// The width of the list, without the details beside it.
+    fn content_width(&self, window: &Window) -> f32 {
+        let details = self.selected.is_some() && self.details_fit(window);
+        self.main_width(window) - if details { layout::DETAILS + 8. } else { 0. }
+    }
+
+    fn main_width(&self, window: &Window) -> f32 {
+        let sidebar = if self.saved.sidebar_hidden {
+            0.
+        } else {
+            self.sidebar_width(window)
+        };
+        f32::from(window.viewport_size().width) - sidebar
+    }
+
+    fn details_fit(&self, window: &Window) -> bool {
+        self.main_width(window) >= layout::CONTENT_MIN + layout::DETAILS + 8.
     }
 
     /// Whether a step of the history can still be shown.
@@ -181,7 +301,7 @@ impl Shell {
             .projects
             .iter()
             .find(|project| project.name == container.project);
-        let own = container.service.as_ref().unwrap_or(&container.name);
+        let own = self.name(container);
         match project.filter(|project| project.name.is_some()) {
             Some(project) => format!("{} / {own}", crate::tree::label(project)),
             None => container.name.clone(),
@@ -190,7 +310,7 @@ impl Shell {
 
     fn moved(&mut self, cx: &mut Context<'_, Self>) {
         self.save_soon(cx);
-        cx.notify();
+        self.refresh(cx);
     }
 
     fn toggle_fold(&mut self, project: &str, cx: &mut Context<'_, Self>) {
@@ -252,7 +372,7 @@ impl Shell {
     }
 }
 
-fn store(saved: &Saved, path: &std::path::Path) {
+fn store(saved: &Saved, path: &Path) {
     if let Err(error) = saved.store(path) {
         tracing::warn!(%error, path = %path.display(), "layout not saved");
     }
@@ -272,6 +392,7 @@ impl Render for Shell {
             .id("shell")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &CloseDetails, _, cx| this.close_details(cx)))
             .on_action(cx.listener(|this, _: &GoBack, _, cx| {
                 this.nav.back(this.exists());
                 this.moved(cx);
@@ -312,7 +433,7 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .child(self.render_tabs(cx))
-                    .child(self.render_content(cx)),
+                    .child(self.render_content(window, cx)),
             )
     }
 }

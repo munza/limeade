@@ -1,0 +1,436 @@
+use engine::{Container, ContainerState, Loop, Project};
+use gpui_kit::{
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window,
+    accesskit::Role,
+    base::TestSupportExt,
+    component::{IconName, scroll::ScrollableElement},
+    div, list,
+    prelude::FluentBuilder,
+    px,
+};
+
+use super::Shell;
+use crate::{
+    layout,
+    list::Item,
+    nav::{Filter, Place},
+    theme::Tokens,
+    tree, when,
+    widgets::{badge, icon, link, status_mark, status_word},
+};
+
+/// Space between two panels. Part of a line, because the list ignores a line's margin.
+const GAP: f32 = 8.;
+const ROW: f32 = 42.;
+
+impl Shell {
+    pub(super) fn render_list(&self, cx: &mut Context<'_, Self>) -> AnyElement {
+        div()
+            .id("list")
+            .role(Role::List)
+            .aria_label("Containers")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .when(self.is_lost(), |list| list.opacity(0.6))
+            .child(list(self.list.clone(), cx.processor(Self::render_item)).size_full())
+            .vertical_scrollbar(&self.list)
+            .into_any_element()
+    }
+
+    fn render_item(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let wide = self.content_width(window) >= layout::SHOW_IMAGE;
+        match self.items.get(index) {
+            Some(Item::Titles) => Self::render_titles(wide, &Tokens::of(cx)),
+            Some(Item::Header { project, open }) => {
+                match self.projects.iter().find(|found| found.name == *project) {
+                    Some(project) => Self::render_header(index, project, *open, cx),
+                    None => div().into_any_element(),
+                }
+            }
+            Some(Item::Container { id, last }) => match self.container(id) {
+                Some(container) => {
+                    let slice = if *last { Slice::Last } else { Slice::Middle };
+                    self.render_row(container, slice, wide, cx)
+                }
+                None => div().into_any_element(),
+            },
+            None => div().into_any_element(),
+        }
+    }
+
+    fn render_titles(wide: bool, tokens: &Tokens) -> AnyElement {
+        panel(Slice::First, tokens)
+            .child(
+                columns()
+                    .text_size(tokens.label_size())
+                    .text_color(tokens.ink3)
+                    .child(div().w(px(9.)).flex_none())
+                    .child(name_column().child("Name"))
+                    .when(wide, |row| row.child(image_column().child("Image")))
+                    .child(port_column().child("Port"))
+                    .child(since_column().child("Since")),
+            )
+            .into_any_element()
+    }
+
+    fn render_header(
+        index: usize,
+        project: &Project,
+        open: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let tokens = Tokens::of(cx);
+        let hover = tokens.hover;
+        let name = project.name.clone();
+        let label = tree::label(project).to_owned();
+        let header = columns()
+            .id("header")
+            .test_support()
+            .role(Role::Button)
+            .aria_label(format!("{} containers", label))
+            .aria_expanded(open)
+            .rounded(px(7.))
+            .hover(move |style| style.bg(hover))
+            .gap(px(8.))
+            .child(div().text_color(tokens.ink3).child(icon(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label),
+            )
+            .child(badge(
+                format!("{}/{}", project.running, project.total),
+                &tokens,
+            ))
+            .when(project.looping > 0, |header| {
+                header.child(
+                    badge(format!("{} looping", project.looping), &tokens)
+                        .bg(tokens.warn_bg)
+                        .text_color(tokens.warn),
+                )
+            })
+            .when(project.unhealthy > 0, |header| {
+                header.child(
+                    badge(format!("{} unhealthy", project.unhealthy), &tokens)
+                        .bg(tokens.bad_bg)
+                        .text_color(tokens.bad),
+                )
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.list_folds.remove(&name) {
+                    this.list_folds.insert(name.clone());
+                }
+                this.refresh(cx);
+            }));
+        div()
+            .id(("panel", index))
+            .when(!open, |line| line.pb(px(GAP)))
+            .child(panel(if open { Slice::First } else { Slice::Only }, &tokens).child(header))
+            .into_any_element()
+    }
+
+    fn render_row(
+        &self,
+        container: &Container,
+        slice: Slice,
+        wide: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let tokens = Tokens::of(cx);
+        let on = self
+            .selected
+            .as_ref()
+            .is_some_and(|selected| selected.id == container.id);
+        let id = container.id.clone();
+        let hover = tokens.hover;
+        let row = columns()
+            .id(gpui_kit::ElementId::Name(
+                format!("row-{}", container.id).into(),
+            ))
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(container.name.clone())
+            .aria_selected(on)
+            .rounded(px(7.))
+            .map(|row| {
+                if on {
+                    row.bg(tokens.raise)
+                } else {
+                    row.hover(move |s| s.bg(hover))
+                }
+            })
+            .child(status_mark(container.status(), &tokens))
+            .child(
+                name_column()
+                    .flex()
+                    .gap(px(8.))
+                    .child(div().min_w_0().truncate().child(self.name(container)))
+                    .children(
+                        why(container)
+                            .map(|why| div().flex_none().text_color(tokens.ink3).child(why)),
+                    ),
+            )
+            .when(wide, |row| {
+                row.child(
+                    image_column()
+                        .truncate()
+                        .font_family(tokens.mono_font.clone())
+                        .text_size(tokens.mono_size)
+                        .text_color(tokens.ink3)
+                        .child(container.image.clone()),
+                )
+            })
+            .child(render_port(container, cx))
+            .child(since_column().text_color(tokens.ink2).child(age(container)))
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                    let Some(container) = this.container(&id).cloned() else {
+                        return;
+                    };
+                    if event.click_count() > 1 {
+                        this.open(&container, cx);
+                    } else {
+                        this.select(&container, cx);
+                    }
+                }),
+            );
+        div()
+            .when(slice == Slice::Last, |line| line.pb(px(GAP)))
+            .child(panel(slice, &tokens).child(row))
+            .into_any_element()
+    }
+
+    /// Above the list of a single project: what it is, how it is and where it comes from.
+    pub(super) fn render_project_panel(
+        &self,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let tokens = Tokens::of(cx);
+        let filter = &self.nav.open().filter;
+        let project = match filter {
+            Filter::All => return None,
+            _ => self
+                .projects
+                .iter()
+                .find(|project| filter.shows(project.name.as_deref()))?,
+        };
+        let containers: Vec<_> = self
+            .snapshot
+            .containers
+            .iter()
+            .filter(|c| c.project == project.name)
+            .collect();
+        let mut state = vec![format!("{} of {} running", project.running, project.total)];
+        if project.looping > 0 {
+            state.push(format!("{} looping", project.looping));
+        }
+        if project.unhealthy > 0 {
+            state.push(format!("{} unhealthy", project.unhealthy));
+        }
+        let file = containers
+            .iter()
+            .filter_map(|container| container.compose.as_ref()?.config_files.first())
+            .next()
+            .map(|file| self.short_path(file));
+        let field = |label: &'static str| {
+            div().flex().gap(px(10.)).child(
+                div()
+                    .w(px(96.))
+                    .flex_none()
+                    .text_color(tokens.ink3)
+                    .child(label),
+            )
+        };
+        let parent = project.parent.clone().map(|parent| {
+            let to = Place::List(Filter::Project(parent.clone()));
+            field("Made from").child(
+                link("parent", parent, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.go(to.clone(), cx))),
+            )
+        });
+        Some(
+            div()
+                .id("project-panel")
+                .flex_none()
+                .p(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(tokens.line)
+                .bg(tokens.pane)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .child(status_mark(project.status, &tokens))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tree::label(project).to_owned()),
+                        ),
+                )
+                .child(field("Status").child(state.join(", ")))
+                .children(file.map(|file| {
+                    field("Compose file").child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(tokens.mono_font.clone())
+                            .text_size(tokens.mono_size)
+                            .child(file),
+                    )
+                }))
+                .children(parent)
+                .child(div().text_color(tokens.ink3).child(uses(&containers))),
+        )
+    }
+}
+
+/// How many of each kind the containers use, each counted once.
+fn uses(containers: &[&Container]) -> String {
+    let count = |names: Vec<&str>, one: &str| {
+        let names: std::collections::BTreeSet<_> = names.into_iter().collect();
+        let plural = if names.len() == 1 { "" } else { "s" };
+        format!("{} {one}{plural}", names.len())
+    };
+    [
+        count(
+            containers.iter().map(|c| c.id.as_str()).collect(),
+            "container",
+        ),
+        count(
+            containers
+                .iter()
+                .flat_map(|c| &c.mounts)
+                .filter_map(|m| m.name.as_deref())
+                .collect(),
+            "volume",
+        ),
+        count(
+            containers.iter().map(|c| c.image.as_str()).collect(),
+            "image",
+        ),
+        count(
+            containers
+                .iter()
+                .flat_map(|c| &c.networks)
+                .map(String::as_str)
+                .collect(),
+            "network",
+        ),
+    ]
+    .join("  ·  ")
+}
+
+/// What the mark alone does not say.
+fn why(container: &Container) -> Option<String> {
+    match (container.looping, container.state, container.exit_code) {
+        (Loop::Yes, _, Some(code)) => Some(format!("Restart loop, exit {code}")),
+        (Loop::Yes, ..) => Some(status_word(container.status()).to_owned()),
+        (Loop::Possible, ..) => Some("May be looping".into()),
+        (_, ContainerState::Exited, Some(code)) if code != 0 => Some(format!("Exit {code}")),
+        (_, ContainerState::Paused, _) => Some("Paused".into()),
+        (_, ContainerState::Created, _) => Some("Never started".into()),
+        _ if container.status() == engine::ContainerStatus::Unhealthy => Some("Unhealthy".into()),
+        _ => None,
+    }
+}
+
+/// Since it last started or stopped.
+fn age(container: &Container) -> String {
+    let at = if container.exit_code.is_some() {
+        container.finished_at
+    } else {
+        container.started_at
+    };
+    at.map(when::since).unwrap_or_default()
+}
+
+fn render_port(container: &Container, cx: &Context<'_, Shell>) -> Div {
+    let tokens = Tokens::of(cx);
+    let mut ports = layout::open_ports(&container.ports).into_iter();
+    let first = ports.next();
+    let more = ports.count();
+    port_column()
+        .flex()
+        .gap(px(5.))
+        .children(first.map(|port| {
+            link("port", format!(":{port}"), cx)
+                .aria_label(format!("Open localhost:{port}"))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&layout::url(port));
+                })
+        }))
+        .when(more > 0, |column| {
+            column.child(div().text_color(tokens.ink3).child(format!("+{more}")))
+        })
+}
+
+/// Which part of a panel's border a line draws. The panel is drawn in slices, so that only the
+/// lines in view exist.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slice {
+    Only,
+    First,
+    Middle,
+    Last,
+}
+
+fn panel(slice: Slice, tokens: &Tokens) -> Div {
+    div()
+        .px(px(4.))
+        .border_x_1()
+        .border_color(tokens.line)
+        .bg(tokens.pane)
+        .when(matches!(slice, Slice::Only | Slice::First), |panel| {
+            panel.pt(px(4.)).border_t_1().rounded_t(px(9.))
+        })
+        .when(matches!(slice, Slice::Only | Slice::Last), |panel| {
+            panel.pb(px(4.)).border_b_1().rounded_b(px(9.))
+        })
+}
+
+fn columns() -> Div {
+    div()
+        .h(px(ROW))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(14.))
+}
+
+fn name_column() -> Div {
+    div().flex_1().min_w_0()
+}
+
+fn image_column() -> Div {
+    div().w(px(220.)).flex_none()
+}
+
+fn port_column() -> Div {
+    div().w(px(84.)).flex_none()
+}
+
+fn since_column() -> Div {
+    div().w(px(60.)).flex_none()
+}

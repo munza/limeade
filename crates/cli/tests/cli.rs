@@ -96,8 +96,8 @@ mod cli {
         let (colima, _docker) = running();
         let projects = json(&colima, &["projects"]).await.1;
         let expected = json!([
-            { "name": "shop", "parent": null, "ticket": null, "status": "unhealthy", "running": 1, "total": 1 },
-            { "name": null, "parent": null, "ticket": null, "status": "looping", "running": 1, "total": 2 },
+            { "name": "shop", "parent": null, "ticket": null, "status": "unhealthy", "running": 1, "total": 1, "looping": 0, "unhealthy": 1 },
+            { "name": null, "parent": null, "ticket": null, "status": "looping", "running": 1, "total": 2, "looping": 1, "unhealthy": 0 },
         ]);
         assert_eq!(projects["data"]["projects"], expected);
         let profiles = json(&colima, &["profiles"]).await.1;

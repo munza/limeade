@@ -328,6 +328,8 @@ struct Project {
     status: &'static str,
     running: usize,
     total: usize,
+    looping: usize,
+    unhealthy: usize,
 }
 
 impl Projects {
@@ -339,6 +341,8 @@ impl Projects {
             status: status(project.status),
             running: project.running,
             total: project.total,
+            looping: project.looping,
+            unhealthy: project.unhealthy,
         });
         Self {
             projects: projects.collect(),
@@ -422,7 +426,11 @@ impl Inspected {
             command: details.command,
             restart_policy: details.restart_policy,
             restart_count: details.restart_count,
-            environment_names: details.environment_names,
+            environment_names: details
+                .environment
+                .into_iter()
+                .map(|variable| variable.name)
+                .collect(),
             networks: container.networks.clone(),
             mounts: mounts.collect(),
             compose_files: compose

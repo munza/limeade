@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod layout;
+pub mod list;
 pub mod nav;
 pub mod saved;
 pub mod settings;
@@ -9,4 +10,5 @@ pub mod shell;
 pub mod source;
 pub mod theme;
 pub mod tree;
+mod when;
 mod widgets;

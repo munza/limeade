@@ -11,7 +11,8 @@ gpui_kit::actions!(
         PreviousTab,
         GoBack,
         GoForward,
-        ToggleSidebar
+        ToggleSidebar,
+        CloseDetails
     ]
 );
 
@@ -32,6 +33,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-[", GoBack, None),
         KeyBinding::new("cmd-]", GoForward, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
+        KeyBinding::new("escape", CloseDetails, None),
     ]);
     let numbers = [
         "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9",
