@@ -15,7 +15,7 @@ use crate::{
     layout::sized,
     nav::{Place, Tab},
     theme::Tokens,
-    widgets::{Control, button, icon, icon_button, status_mark},
+    widgets::{Control, icon, icon_button, status_mark},
 };
 
 /// A tab on its way to another place in the bar.
@@ -165,12 +165,18 @@ impl Shell {
                     .children(current.map(|container| self.row_tools(&container, cx)))
                     .when(!colima_on && self.is_readable(), |tools| {
                         tools.child(
-                            button("clean-up", "Clean up", self.is_connected(), cx)
-                                .gap(px(7.))
-                                .child(icon(assets::IconName::BrushCleaning))
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            icon_button(
+                                "clean-up",
+                                assets::IconName::BrushCleaning,
+                                "Clean up",
+                                self.is_connected(),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     this.ask_cleanup(window, cx);
-                                })),
+                                },
+                            )),
                         )
                     }),
             )

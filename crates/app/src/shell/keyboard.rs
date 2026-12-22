@@ -38,6 +38,8 @@ pub(super) enum Spot {
     Uses(ResourceKind, String),
     /// And back, from what is used to a container.
     User(String),
+    /// All of them at once.
+    Variables,
     Variable(String),
 }
 
@@ -143,11 +145,9 @@ impl Shell {
         spots.extend(container.project.is_some().then_some(Spot::ToProject));
         spots.extend(uses(ResourceKind::Volume));
         spots.extend(uses(ResourceKind::Network));
-        spots.extend(
-            self.variables(&container.id)
-                .into_iter()
-                .map(Spot::Variable),
-        );
+        let variables = self.variables(&container.id);
+        spots.extend((!variables.is_empty()).then_some(Spot::Variables));
+        spots.extend(variables.into_iter().map(Spot::Variable));
         spots
     }
 
@@ -329,6 +329,7 @@ impl Shell {
                     self.select(&container, cx);
                 }
             }
+            Spot::Variables => self.reveal_all(cx),
             Spot::Variable(name) => self.reveal_variable(&name, cx),
             Spot::ToProject if self.section().is_some() => {
                 if let Some(resource) = self.detailed_resource().cloned() {

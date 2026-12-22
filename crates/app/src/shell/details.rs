@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use engine::{Container, ContainerDetails, ContainerStatus, EngineError, Mount, ResourceKind};
 use gpui_kit::{
     AnyElement, AppContext, Context, CursorStyle, Div, DragMoveEvent, Empty, FontWeight,
@@ -38,8 +40,8 @@ impl Render for Edge {
 pub(super) struct Loaded {
     id: String,
     answer: Option<Result<ContainerDetails, EngineError>>,
-    /// The one variable whose value is visible.
-    revealed: Option<String>,
+    /// The variables whose value is visible.
+    revealed: BTreeSet<String>,
     _reading: Task<()>,
 }
 
@@ -81,8 +83,26 @@ impl Shell {
     /// Shows one value and hides the one before, or hides it again.
     pub(super) fn reveal_variable(&mut self, name: &str, cx: &mut Context<'_, Self>) {
         if let Some(loaded) = &mut self.loaded {
-            let shown = loaded.revealed.as_deref() == Some(name);
-            loaded.revealed = (!shown).then(|| name.to_owned());
+            if !loaded.revealed.remove(name) {
+                loaded.revealed.insert(name.to_owned());
+            }
+            cx.notify();
+        }
+    }
+
+    /// Shows all values, or hides them when all are visible.
+    pub(super) fn reveal_all(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(loaded) = &mut self.loaded else {
+            return;
+        };
+        if let Some(Ok(details)) = &loaded.answer {
+            let names = details.environment.iter();
+            let names: BTreeSet<_> = names.map(|variable| variable.name.clone()).collect();
+            loaded.revealed = if loaded.revealed == names {
+                BTreeSet::new()
+            } else {
+                names
+            };
             cx.notify();
         }
     }
@@ -114,7 +134,7 @@ impl Shell {
         self.loaded = Some(Loaded {
             id,
             answer: None,
-            revealed: None,
+            revealed: BTreeSet::new(),
             _reading: reading,
         });
     }
@@ -485,15 +505,31 @@ impl Shell {
         if details.environment.is_empty() {
             return vec![];
         }
-        let revealed = self
-            .loaded
-            .as_ref()
-            .and_then(|loaded| loaded.revealed.clone());
+        let revealed = |name: &str| {
+            let loaded = self.loaded.as_ref();
+            loaded.is_some_and(|loaded| loaded.revealed.contains(name))
+        };
+        let mut all = details.environment.iter();
+        let (eye, label) = if all.all(|variable| revealed(&variable.name)) {
+            (IconName::EyeOff, "Hide all values")
+        } else {
+            (IconName::Eye, "Show all values")
+        };
         let mut lines = vec![
             div()
                 .pt(px(8.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Environment"),
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Environment"))
+                .child(
+                    tight_ring(
+                        icon_button("reveal-all", eye, label, true, cx),
+                        self.cursor.is_at(&Spot::Variables),
+                        &tokens,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.reveal_all(cx))),
+                ),
         ];
         lines.extend(
             details
@@ -501,7 +537,7 @@ impl Shell {
                 .iter()
                 .enumerate()
                 .map(|(index, variable)| {
-                    let shown = revealed.as_ref() == Some(&variable.name);
+                    let shown = revealed(&variable.name);
                     let name = variable.name.clone();
                     let (eye, verb) = if shown {
                         (IconName::EyeOff, "Hide")

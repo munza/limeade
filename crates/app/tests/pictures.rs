@@ -56,7 +56,7 @@ fn main() {
             WindowAppearance::Dark,
             1200.,
             false,
-            &["shop", "shop-server-1", "Show PORT"],
+            &["shop", "shop-server-1", "Show all values"],
         ),
         (
             "tab",

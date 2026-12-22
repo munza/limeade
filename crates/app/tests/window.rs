@@ -905,14 +905,23 @@ mod window {
     }
 
     #[gpui_kit::test]
-    fn one_environment_value_shows_at_a_time(cx: &mut TestAppContext) {
+    fn environment_values_show_one_by_one_or_all(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
         app.click("shop-server-1");
         app.click("Show PASSWORD");
         assert!(app.shows("Hide PASSWORD") && app.shows("Show PORT"));
         app.click("Show PORT");
-        assert!(app.shows("Show PASSWORD") && app.shows("Hide PORT"));
+        assert!(app.shows("Hide PASSWORD") && app.shows("Hide PORT"));
+        app.click("Hide all values");
+        assert!(app.shows("Show PASSWORD") && app.shows("Show PORT"));
+        app.click("Show PORT");
+        app.click("Show all values");
+        assert!(app.shows("Hide PASSWORD") && app.shows("Hide PORT"));
+        app.click("Hide PORT");
+        assert!(app.shows("Hide PASSWORD") && app.shows("Show PORT"));
+        app.click("Show all values");
         app.click("shop-db-1");
+        assert!(app.shows("Show all values"));
         assert!(app.shows("Show PORT"), "another container starts hidden");
     }
 
