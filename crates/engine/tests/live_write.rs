@@ -287,8 +287,8 @@ mod live_write {
         let plan = engine.plan_resource_removal(client, kind, &ids).await;
         let plan = plan.unwrap();
         assert_eq!(plan.items.len(), 1);
-        let typed = plan.type_name.as_deref();
-        let done = engine.remove_resources(client, kind, &ids, &plan.token, typed);
+        let agreed = !plan.data.is_empty();
+        let done = engine.remove_resources(client, kind, &ids, &plan.token, agreed);
         let Confirmed::Done(done) = done.await.unwrap() else {
             panic!("the plan did not change");
         };
@@ -322,8 +322,8 @@ mod live_write {
         let plan = plan.unwrap();
         // The dialog is open, and something starts to use it.
         made.container("late", &["-v", &format!("{volume}:/x")], FOREVER);
-        let typed = plan.type_name.as_deref();
-        let done = engine.remove_resources(&client, kind, &ids, &plan.token, typed);
+        let agreed = !plan.data.is_empty();
+        let done = engine.remove_resources(&client, kind, &ids, &plan.token, agreed);
         assert_eq!(done.await.unwrap_err().code, ErrorCode::InUse);
         assert!(made.volume_exists(&volume));
     }

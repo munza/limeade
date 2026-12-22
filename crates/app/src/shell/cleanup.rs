@@ -1,4 +1,5 @@
-//! Removes what is not used, in all projects at once: only what was ticked, and only after a plan.
+//! Removes what is not used in one section, in all projects at once: only what was ticked, and
+//! only after a plan.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,17 +17,16 @@ use super::{
     containers::age,
     dialog::{Dialog, Ring, wide_frame},
     discarding::what_stayed,
-    resources::{KINDS, count_of, section_name},
+    resources::{KINDS, count_of, section_name, status_word},
     usage,
     work::reason,
 };
 use crate::{
     layout::sized,
-    nav::{Filter, Place},
     source::Answer,
     theme::Tokens,
     tree,
-    widgets::{button, link, tick_box},
+    widgets::{button, tick_box},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,8 +40,7 @@ enum Kind {
 pub(super) struct Cleanup {
     /// As they were on opening, so that nothing moves under the pointer.
     groups: Vec<Group>,
-    /// Volumes that may hold data. They go one by one, with their name typed.
-    held: usize,
+    section: Option<ResourceKind>,
     ticked: BTreeSet<(Kind, String)>,
     step: Step,
     error: Option<EngineError>,
@@ -60,6 +59,8 @@ struct Line {
     name: String,
     note: String,
     size: Option<u64>,
+    /// It looks like a database, so "select all" leaves it out.
+    by_hand: bool,
 }
 
 enum Step {
@@ -98,7 +99,7 @@ impl Cleanup {
             items: items.collect(),
             warnings: vec![],
             token: String::new(),
-            type_name: None,
+            data: vec![],
         })))
     }
 
@@ -107,7 +108,7 @@ impl Cleanup {
             if group.is_some_and(|kind| kind != one.kind) {
                 continue;
             }
-            for line in &one.lines {
+            for line in one.lines.iter().filter(|line| !on || !line.by_hand) {
                 let key = (one.kind, line.id.clone());
                 if on {
                     self.ticked.insert(key);
@@ -143,7 +144,40 @@ fn counts(counts: impl IntoIterator<Item = (Kind, usize)>) -> String {
 }
 
 impl Shell {
+    /// Such as "Clean up volumes": it is about the section that is open.
+    pub(super) fn cleanup_name(&self) -> String {
+        format!("Clean up {}", section_name(self.section()).to_lowercase())
+    }
+
     fn cleanup_groups(&self) -> Vec<Group> {
+        if let Some(kind) = self.section() {
+            let all = self.resources_of(kind).unwrap_or_default().iter();
+            // A stopped container still needs its network.
+            let unused = all.filter(|one| one.status.is_unused() && one.used_by.is_empty());
+            let lines = unused.map(|one| {
+                let by_hand = !one.status.goes_with_all();
+                let owner = self.owner_label(&one.owner);
+                Line {
+                    id: one.id.clone(),
+                    name: one.name.clone(),
+                    note: if by_hand {
+                        format!("{}, {owner}", status_word(one.status))
+                    } else {
+                        owner
+                    },
+                    size: one.size,
+                    by_hand,
+                }
+            });
+            let group = Group {
+                kind: Kind::Resource(kind),
+                lines: lines.collect(),
+            };
+            return [group]
+                .into_iter()
+                .filter(|group| !group.lines.is_empty())
+                .collect();
+        }
         let stopped = self.snapshot.containers.iter().filter(|container| {
             Action::Start.applies_to(container) && !self.is_busy(&container.id)
         });
@@ -152,24 +186,12 @@ impl Shell {
             name: self.title(container),
             note: format!("stopped {}", age(container)),
             size: None,
+            by_hand: false,
         });
         let containers = Group {
             kind: Kind::Container,
             lines: stopped.collect(),
         };
-        let resources = KINDS.into_iter().map(|kind| {
-            let all = self.resources_of(kind).unwrap_or_default().iter();
-            let lines = all.filter(|one| one.status.in_bulk()).map(|one| Line {
-                id: one.id.clone(),
-                name: one.name.clone(),
-                note: self.owner_label(&one.owner),
-                size: one.size,
-            });
-            Group {
-                kind: Kind::Resource(kind),
-                lines: lines.collect(),
-            }
-        });
         let empty = self.projects.iter();
         let empty = empty.filter(|project| self.can_be_forgotten(project));
         let empty = empty.filter_map(|project| {
@@ -178,13 +200,14 @@ impl Shell {
                 name: tree::label(project).to_owned(),
                 note: "no containers".into(),
                 size: None,
+                by_hand: false,
             })
         });
         let empty = Group {
             kind: Kind::Project,
             lines: empty.collect(),
         };
-        let groups = [containers, empty].into_iter().chain(resources);
+        let groups = [containers, empty].into_iter();
         groups.filter(|group| !group.lines.is_empty()).collect()
     }
 
@@ -193,11 +216,9 @@ impl Shell {
             return;
         }
         self.overlay = None;
-        let volumes = self.resources_of(ResourceKind::Volume).unwrap_or_default();
-        let held = volumes.iter().filter(|one| one.status.needs_name());
         let mut cleanup = Cleanup {
             groups: self.cleanup_groups(),
-            held: held.count(),
+            section: self.section(),
             ticked: BTreeSet::new(),
             step: Step::Choose,
             error: None,
@@ -229,7 +250,7 @@ impl Shell {
     }
 
     /// Asks the engine what would go, and what to know about that.
-    fn check_cleanup(&mut self, cx: &mut Context<'_, Self>) {
+    fn check_cleanup(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(Dialog::Cleanup(cleanup)) = &mut self.dialog else {
             return;
         };
@@ -253,13 +274,16 @@ impl Shell {
             Kind::Project => cleanup.plan_projects(&ids),
         });
         let plans = future::try_join_all(plans.collect::<Vec<_>>());
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let plans = plans.await;
-            let shown = this.update(cx, |this, cx| {
+            let shown = this.update_in(cx, |this, window, cx| {
                 if let Some(cleanup) = this.cleanup() {
                     match plans {
                         Ok(plans) => {
                             cleanup.step = Step::Confirm(kinds.into_iter().zip(plans).collect());
+                            // The next Enter must not agree to something unread.
+                            let cancel = cleanup.buttons();
+                            cleanup.ring.focus(cancel, window, cx);
                         }
                         Err(error) => {
                             cleanup.step = Step::Choose;
@@ -304,7 +328,7 @@ impl Shell {
                     let backend = &this.source.backend;
                     match kind {
                         Kind::Resource(kind) => {
-                            backend.remove_resources(kind, ids, plan.token, None)
+                            backend.remove_resources(kind, ids, plan.token, !plan.data.is_empty())
                         }
                         Kind::Container => backend.remove(ids, plan.token),
                         Kind::Project => this.forget_all(plan.items),
@@ -405,7 +429,7 @@ impl Shell {
         };
         let (title, body) = match &cleanup.step {
             Step::Choose | Step::Checking => (
-                "Clean up".to_owned(),
+                format!("Clean up {}", section_name(cleanup.section).to_lowercase()),
                 self.render_choice(cleanup, window, cx),
             ),
             Step::Confirm(plans) => {
@@ -439,8 +463,9 @@ impl Shell {
                         (_, count) => format!("Remove {count}…"),
                     };
                     let on = count > 0 && matches!(cleanup.step, Step::Choose);
-                    let check = button("confirm", label, on, cx)
-                        .on_click(cx.listener(|this, _, _, cx| this.check_cleanup(cx)));
+                    let check = button("confirm", label, on, cx).on_click(
+                        cx.listener(|this, _, window, cx| this.check_cleanup(window, cx)),
+                    );
                     buttons.push(place(cancel_at + 1, check));
                 }
             }
@@ -475,7 +500,11 @@ impl Shell {
         let last = cleanup.count() + cleanup.groups.len();
         if cleanup.groups.is_empty() {
             body.push(
-                quiet("Nothing here can go without a closer look.".into()).into_any_element(),
+                quiet(match cleanup.section {
+                    None => "There are no stopped containers.".into(),
+                    Some(kind) => format!("There are no unused {}s.", kind.word()),
+                })
+                .into_any_element(),
             );
         } else {
             let all = button("tick-all", "Select all", true, cx)
@@ -488,9 +517,12 @@ impl Shell {
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        quiet("Not used by any running container, in all projects".into())
-                            .flex_1()
-                            .min_w_0(),
+                        quiet(match cleanup.section {
+                            None => "Not running, in all projects".into(),
+                            Some(_) => "Not used by any container, in all projects".into(),
+                        })
+                        .flex_1()
+                        .min_w_0(),
                     )
                     .child(ring.place(last, all, window, &tokens))
                     .child(ring.place(last + 1, none, window, &tokens))
@@ -520,30 +552,10 @@ impl Shell {
                     .into_any_element(),
             );
         }
-        if cleanup.held > 0 {
-            let it = if cleanup.held == 1 {
-                "it goes"
-            } else {
-                "they go one by one,"
-            };
-            let text = format!(
-                "{} may hold data, so {it} by typing the name.",
-                count_of(cleanup.held, "unused volume"),
-            );
-            let show = link("held", "Show volumes", cx)
-                .flex_none()
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_dialog(window, cx);
-                    this.go(Place::Resources(ResourceKind::Volume, Filter::All), cx);
-                }));
-            body.push(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(quiet(text).flex_1().min_w_0())
-                    .child(show)
-                    .into_any_element(),
-            );
+        let mut lines = cleanup.groups.iter().flat_map(|group| &group.lines);
+        if lines.any(|line| line.by_hand) {
+            let left_out = "Select all leaves out what looks like a database.";
+            body.push(quiet(left_out.into()).into_any_element());
         }
         body.extend(cleanup.error.as_ref().map(|error| reason(error, &tokens)));
         body
@@ -561,10 +573,13 @@ impl Shell {
         let kind = group.kind;
         let name = title(kind);
         let ticked = cleanup.ticked_in(kind).len();
-        let on = match ticked {
-            0 => Toggled::False,
-            all if all == group.lines.len() => Toggled::True,
-            _ => Toggled::Mixed,
+        let mut others = group.lines.iter().filter(|line| !line.by_hand);
+        let on = if ticked == 0 {
+            Toggled::False
+        } else if others.all(|line| cleanup.ticked.contains(&(kind, line.id.clone()))) {
+            Toggled::True
+        } else {
+            Toggled::Mixed
         };
         let label = format!("Select all {}", name.to_lowercase());
         let tick = tick_box(("tick-group", index), label, on, &tokens).on_click(cx.listener(

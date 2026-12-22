@@ -339,14 +339,14 @@ fn main() {
             WindowAppearance::Dark,
             1200.,
             false,
-            &["Clean up", "Select all volumes", "Clean up image tools:1"],
+            &["Volumes", "Clean up volumes", "Select all volumes"],
         ),
         (
             "clean-up-confirm",
             WindowAppearance::Light,
             1200.,
             false,
-            &["Clean up", "Select all", "Remove 8…"],
+            &["Volumes", "Clean up volumes", "Select all", "Remove 4…"],
         ),
         (
             "terminals",

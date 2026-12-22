@@ -205,7 +205,7 @@ impl Shell {
         }
         if let Some(one) = self.current_resource() {
             let id = || one.id.clone();
-            if one.status.in_bulk() {
+            if one.status.is_unused() {
                 let verb = if self.is_ticked(kind, &one.id) {
                     "Unselect"
                 } else {
@@ -232,7 +232,7 @@ impl Shell {
         }
         if let Some(owner) = owner {
             let removable = self.removable_in(kind, &owner);
-            if removable > ticked.len() {
+            if self.can_tick_more(kind, &owner) {
                 let name = format!("Select all {removable} removable");
                 entries.push(entry(name, Run::TickAll(kind, owner.clone(), true)));
             }
@@ -312,7 +312,7 @@ impl Shell {
             entries.push(entry(format!("Disk use of {here}"), Run::Disk));
         }
         if self.is_connected() {
-            entries.push(entry("Clean up…", Run::CleanUp));
+            entries.push(entry(format!("{}…", self.cleanup_name()), Run::CleanUp));
         }
         let others = self.profile_names().into_iter().filter(|name| name != here);
         entries.extend(others.map(|name| entry(format!("Switch to {name}"), Run::Switch(name))));

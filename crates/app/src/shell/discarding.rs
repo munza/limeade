@@ -2,10 +2,8 @@
 
 use engine::{Confirmed, EngineError, ErrorCode, Outcome, Plan, ResourceKind, Target};
 use gpui_kit::{
-    AnyElement, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, StatefulInteractiveElement, Styled, Subscription, Window,
-    component::input::{Input, InputEvent, InputState},
-    div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use super::{
@@ -23,7 +21,6 @@ use crate::{
 
 const CANCEL: usize = 0;
 const CONFIRM: usize = 1;
-const TYPED: usize = 2;
 
 pub(super) struct Discard {
     kind: ResourceKind,
@@ -33,19 +30,12 @@ pub(super) struct Discard {
     /// The plan was not true anymore, and this is a new one.
     changed: bool,
     sent: bool,
-    typed: Entity<InputState>,
     pub(super) ring: Ring,
-    _typing: Subscription,
 }
 
 impl Discard {
-    fn is_ready(&self, cx: &gpui_kit::App) -> bool {
-        let Some(Ok(plan)) = &self.plan else {
-            return false;
-        };
-        let typed = self.typed.read(cx).value();
-        let named = plan.type_name.as_ref();
-        !self.sent && named.is_none_or(|name| typed == name.as_str())
+    fn is_ready(&self) -> bool {
+        !self.sent && matches!(self.plan, Some(Ok(_)))
     }
 }
 
@@ -67,10 +57,7 @@ impl Shell {
         if self.is_asking() || self.is_lost() || ids.is_empty() {
             return;
         }
-        let typed = cx.new(|cx| InputState::new(window, cx));
-        let typing = cx.subscribe(&typed, |_, _, _: &InputEvent, cx| cx.notify());
-        let mut ring = Ring::new(TYPED + 1, cx);
-        ring.set(TYPED, typed.read(cx).focus_handle(cx));
+        let ring = Ring::new(CONFIRM + 1, cx);
         // A stray key does no harm.
         ring.focus(CANCEL, window, cx);
         let name = |id: &String| {
@@ -84,9 +71,7 @@ impl Shell {
             plan: None,
             changed: false,
             sent: false,
-            typed,
             ring,
-            _typing: typing,
         }));
         let answer = self.source.backend.plan_resources(kind, ids.clone());
         cx.spawn(async move |this, cx| {
@@ -117,20 +102,18 @@ impl Shell {
         let Some(Dialog::Discard(discard)) = &mut self.dialog else {
             return;
         };
-        if !discard.is_ready(cx) {
+        if !discard.is_ready() {
             return;
         }
         let Some(Ok(plan)) = &discard.plan else {
             return;
         };
-        let typed = plan
-            .type_name
-            .is_some()
-            .then(|| discard.typed.read(cx).value().to_string());
+        // Their warnings are in the question.
+        let data_agreed = !plan.data.is_empty();
         let (kind, ids, token) = (discard.kind, discard.ids.clone(), plan.token.clone());
         discard.sent = true;
         let backend = &self.source.backend;
-        let answer = backend.remove_resources(kind, ids.clone(), token, typed);
+        let answer = backend.remove_resources(kind, ids.clone(), token, data_agreed);
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let shown = this.update_in(cx, |this, window, cx| {
@@ -218,15 +201,15 @@ impl Shell {
                     let changed = "Something changed in the meantime. Check again.";
                     body.push(warning(changed.into(), &tokens));
                 }
-                let what = match (discard.kind, &plan.type_name) {
-                    (_, Some(_)) => None,
-                    (ResourceKind::Volume, None) => Some(
+                let what = match (discard.kind, plan.data.is_empty()) {
+                    (_, false) => None,
+                    (ResourceKind::Volume, true) => Some(
                         "No container uses this. What is in it is deleted, and has to be made again.",
                     ),
-                    (ResourceKind::Image, None) => Some(
+                    (ResourceKind::Image, true) => Some(
                         "No container uses this. It has to be pulled or built to use it again.",
                     ),
-                    (ResourceKind::Network, None) => Some("Compose makes it again when needed."),
+                    (ResourceKind::Network, true) => Some("Compose makes it again when needed."),
                 };
                 body.extend(what.map(|what| text(what.into())));
                 body.extend(
@@ -234,22 +217,9 @@ impl Shell {
                         .iter()
                         .map(|one| warning(one.clone(), &tokens)),
                 );
-                if let Some(name) = &plan.type_name {
-                    discard.ring.is_drawn(TYPED);
-                    let label = format!("Type {name} to confirm");
-                    body.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .child(label.clone())
-                            .child(Input::new(&discard.typed).aria_label(label))
-                            .into_any_element(),
-                    );
-                }
             }
         }
-        let ready = discard.is_ready(cx);
+        let ready = discard.is_ready();
         let cancel = button("cancel", "Cancel", true, cx)
             .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx)));
         let confirm = button("confirm", "Remove", ready, cx)

@@ -120,8 +120,8 @@ A database can keep its data in an **anonymous volume**, which a routine "prune 
 1. No code calls a prune endpoint. Cleanup lists exact items and removes only the ticked ones.
 2. Removing a container never removes its volumes.
 3. Removing a container that uses an anonymous volume warns first: a recreated container will not reattach it.
-4. Each volume is **in use**, **likely data** (mounted at a known database path, or named like one), **rebuildable** (matches a user pattern such as `-venv$`) or **unknown**. Only rebuildable volumes can be ticked in bulk. Unknown is treated as data.
-5. Deleting a likely-data or unknown volume requires typing its name. The CLI accepts it only at a terminal.
+4. Each volume is **in use**, **likely data** (mounted at a known database path, or named like one), **rebuildable** (matches a user pattern such as `-venv$`) or **unknown**. Unknown is treated as data. "Select all" never takes likely data along.
+5. Deleting a likely-data or unknown volume requires that a person saw the warning and agreed. In the app that is the **Remove** button of the question. The CLI still wants the name typed at a terminal, one volume at a time, because agents use it too.
 6. State is read again just before a delete. If it changed, the delete stops.
 7. Stopping or restarting Colima lists the running containers it will stop, and asks first.
 
@@ -137,7 +137,7 @@ Phases 1 to 5 make version 1. The CLI starts right after phase 1, and each later
 | 3   | **Actions:** start, stop, restart, remove, open port, copy ID; whole project start and stop       | Tested on throwaway labelled containers; safety rules 2 and 3 have tests                                               |
 | 4   | **Logs and stats:** follow, search, ANSI colours, CPU and memory charts                           | 10,000 lines a second for 1 minute keeps the UI responsive and memory flat                                             |
 | 5   | **Colima:** status, start, stop, restart, settings, create and delete profiles, tool setup        | Works when opened from Finder; rule 7 holds                                                                            |
-| 6   | **Images, volumes, networks, safe cleanup, disk use**                                             | Every volume class has a test; an unnamed Postgres volume is never offered in bulk                                      |
+| 6   | **Images, volumes, networks, safe cleanup, disk use**                                             | Every volume class has a test; an unnamed Postgres volume is never offered while a container uses it                                      |
 | 7   | **Compose and shell:** `up` and `down` with output; shell opens in the chosen terminal            | Uses the config files in the project's labels; reports missing ones                                                    |
 | 8   | **Daily use:** `.app` bundle (built by `just app`; not signed for others yet), menu bar item, restart-loop notification                            | Runs for a day without memory growth                                                                                   |
 | 9   | **TUI:** `crates/tui` on the same engine                                                          | Needs no change in `engine` beyond additions                                                                           |

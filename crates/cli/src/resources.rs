@@ -80,8 +80,15 @@ async fn remove(
 ) -> Result<Box<dyn Printable>, EngineError> {
     let plan = engine.plan_resource_removal(client, kind, ids).await?;
     let token = plan.token.clone();
-    let name = plan.type_name.clone();
-    let typed = if let Some(name) = &name {
+    let name = plan.data.first().cloned();
+    // An agent can run this too, so it stays stricter here than in the app.
+    if let Some(name) = &name
+        && plan.items.len() > 1
+    {
+        let refused = Failure::data_goes_alone(name);
+        return Ok(Box::new(Failed(view::Plan::from(plan), refused)));
+    }
+    if let Some(name) = &name {
         // There is no flag or token for data.
         let plan = view::Plan::from(plan);
         let question = format!("Type {name} to remove it with its data: ");
@@ -95,7 +102,6 @@ async fn remove(
                 Failure::name_needed(client.profile(), &command),
             )));
         }
-        typed
     } else if confirm.is_none() {
         let plan = view::Plan::from(plan);
         // A question that could not be asked is a no.
@@ -103,13 +109,10 @@ async fn remove(
         if !asked {
             return Ok(Box::new(Failed(plan, Failure::needs_confirmation())));
         }
-        None
-    } else {
-        None
-    };
+    }
     let token = confirm.unwrap_or(&token);
     let done = engine
-        .remove_resources(client, kind, ids, token, typed.as_deref())
+        .remove_resources(client, kind, ids, token, name.is_some())
         .await?;
     Ok(match done {
         Confirmed::Done(done) => outcomes("removed", done),

@@ -753,7 +753,7 @@ impl From<engine::Plan> for Plan {
         Self {
             items: items.collect(),
             warnings: plan.warnings,
-            confirm: plan.type_name.is_none().then_some(plan.token),
+            confirm: plan.data.is_empty().then_some(plan.token),
         }
     }
 }

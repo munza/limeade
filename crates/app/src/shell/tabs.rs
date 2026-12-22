@@ -168,7 +168,7 @@ impl Shell {
                             icon_button(
                                 "clean-up",
                                 assets::IconName::BrushCleaning,
-                                "Clean up",
+                                self.cleanup_name(),
                                 self.is_connected(),
                                 cx,
                             )

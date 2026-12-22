@@ -187,7 +187,7 @@ impl Shell {
         let lists = &self.resources.lists;
         self.resources.ticked.retain(|(kind, id)| {
             let mut all = lists.get(kind).into_iter().flatten();
-            all.any(|one| one.id == *id && one.status.in_bulk())
+            all.any(|one| one.id == *id && one.status.is_unused())
         });
     }
 
@@ -432,12 +432,12 @@ impl Shell {
         self.resources.ticked.contains(&(kind, id.to_owned()))
     }
 
-    /// Only what may go together with others.
+    /// Only what can be removed.
     pub(super) fn toggle_tick(&mut self, kind: ResourceKind, id: &str, cx: &mut Context<'_, Self>) {
         let key = (kind, id.to_owned());
         let allowed = self
             .resource(kind, id)
-            .is_some_and(|one| one.status.in_bulk());
+            .is_some_and(|one| one.status.is_unused());
         if !self.resources.ticked.remove(&key) && allowed {
             self.resources.ticked.insert(key);
         }
@@ -463,8 +463,13 @@ impl Shell {
 
     pub(super) fn removable_in(&self, kind: ResourceKind, owner: &Owner) -> usize {
         self.of_owner(kind, owner)
-            .filter(|one| one.status.in_bulk())
+            .filter(|one| one.status.goes_with_all())
             .count()
+    }
+
+    pub(super) fn can_tick_more(&self, kind: ResourceKind, owner: &Owner) -> bool {
+        let mut all = self.of_owner(kind, owner);
+        all.any(|one| one.status.goes_with_all() && !self.is_ticked(kind, &one.id))
     }
 
     pub(super) fn tick_all(
@@ -476,7 +481,7 @@ impl Shell {
     ) {
         let all: Vec<_> = self
             .of_owner(kind, owner)
-            .filter(|one| one.status.in_bulk())
+            .filter(|one| !on || one.status.goes_with_all())
             .map(|one| (kind, one.id.clone()))
             .collect();
         for key in all {
@@ -518,7 +523,7 @@ impl Shell {
         }
         if self.nav.open().filter == Filter::Removable {
             let title = format!("No {things} can be removed");
-            return (title, "All are in use, or may hold data.".into());
+            return (title, "All are in use.".into());
         }
         let place = match self.nav.open().filter {
             Filter::All => &self.snapshot.profile,
@@ -569,7 +574,8 @@ impl Shell {
         let label = self.owner_label(owner);
         let hover = tokens.hover;
         let here = self.cursor.is_at(&Spot::Group(owner.clone()));
-        let removable = self.removable_in(kind, owner);
+        let unused = self.of_owner(kind, owner);
+        let removable = unused.filter(|one| one.status.is_unused()).count();
         let clicked = owner.clone();
         let header = columns()
             .id("group")
@@ -673,7 +679,7 @@ impl Shell {
         let on = self.resources.chosen.as_deref() == Some(id);
         let here = self.cursor.is_at(&Spot::Resource(id.to_owned()));
         let hover = tokens.hover;
-        let warn = resource.status.needs_name();
+        let warn = resource.status.may_hold_data();
         // The link says that it is in use, so one column does for both.
         let narrow = !widths.shows(Column::Status);
         let more_names = resource.tags.len().saturating_sub(1);
@@ -747,9 +753,9 @@ impl Shell {
             .into_any_element()
     }
 
-    /// A box to tick, only on what may go together with others.
+    /// A box to tick, only on what can be removed.
     fn render_tick(&self, resource: &Resource, cx: &mut Context<'_, Self>) -> AnyElement {
-        if !resource.status.in_bulk() {
+        if !resource.status.is_unused() {
             return tick_column().into_any_element();
         }
         let tokens = Tokens::of(cx);

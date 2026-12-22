@@ -70,7 +70,7 @@ impl Shell {
                 .child(text)
         };
         let status = badge(status_word(resource.status), &tokens)
-            .when(resource.status.needs_name(), |badge| {
+            .when(resource.status.may_hold_data(), |badge| {
                 badge.bg(tokens.warn_bg).text_color(tokens.warn)
             });
         let mut fields = vec![field("Status", &tokens).child(value().flex().child(status))];
@@ -149,8 +149,8 @@ impl Shell {
             fields.push(field("ID", &tokens).child(value().child(mono(resource.id.clone()))));
         }
         let more = match kind {
-            ResourceKind::Volume if resource.status.needs_name() => {
-                Some("It may hold data, so removing it asks for its name.")
+            ResourceKind::Volume if resource.status.may_hold_data() => {
+                Some("It may hold data, which cannot be brought back.")
             }
             _ => None,
         };

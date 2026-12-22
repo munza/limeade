@@ -160,7 +160,7 @@ fn plan(
         items: own.into_iter().map(Target::from).collect(),
         warnings,
         token: token.finish(),
-        type_name: None,
+        data: vec![],
     })
 }
 

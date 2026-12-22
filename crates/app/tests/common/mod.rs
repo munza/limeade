@@ -440,9 +440,10 @@ impl Backend for Fake {
         kind: ResourceKind,
         ids: Vec<String>,
         token: String,
-        typed: Option<String>,
+        data_agreed: bool,
     ) -> Answer<Confirmed> {
-        self.note(format!("discard {} {typed:?}", ids.join(" ")));
+        let data = if data_agreed { " with data" } else { "" };
+        self.note(format!("discard {}{data}", ids.join(" ")));
         let plan = self.resource_plan(kind, &ids);
         if plan.token != token {
             return Box::pin(ready(Ok(Confirmed::Changed(plan))));
@@ -679,7 +680,8 @@ impl Fake {
         let all = self.resources.borrow();
         let found = all.get(&kind).into_iter().flatten();
         let found: Vec<_> = found.filter(|one| ids.contains(&one.id)).collect();
-        let data = found.iter().find(|one| one.status.needs_name());
+        let data = found.iter().filter(|one| one.status.may_hold_data());
+        let data: Vec<_> = data.collect();
         Plan {
             items: found
                 .iter()
@@ -689,16 +691,16 @@ impl Fake {
                 })
                 .collect(),
             warnings: data
+                .iter()
                 .map(|one| {
                     format!(
                         "{} is named like a database. Its data cannot be brought back.",
                         one.name
                     )
                 })
-                .into_iter()
                 .collect(),
             token: self.token.borrow().clone(),
-            type_name: data.map(|one| one.name.clone()),
+            data: data.iter().map(|one| one.name.clone()).collect(),
         }
     }
 
@@ -711,7 +713,7 @@ impl Fake {
             items: ids.into_iter().map(target).collect(),
             warnings: vec!["It keeps data in an unnamed volume.".into()],
             token: self.token.borrow().clone(),
-            type_name: None,
+            data: vec![],
         }
     }
 }

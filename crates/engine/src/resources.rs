@@ -1,7 +1,7 @@
 //! Volumes, images and networks: what uses them, and which of them can go.
 //!
 //! The rules about data are here, so no front end can skip one. A volume that may hold data goes
-//! alone, and only with its name as a person typed it.
+//! only when a person saw that and agreed.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -65,15 +65,27 @@ pub enum ResourceStatus {
 }
 
 impl ResourceStatus {
-    /// Whether it may go together with others.
+    /// Whether nothing is lost with it.
     #[must_use]
     pub fn in_bulk(self) -> bool {
         matches!(self, Self::Unused | Self::Rebuildable)
     }
 
-    /// Whether it goes only alone, with its name typed.
+    /// Whether it can be removed at all.
     #[must_use]
-    pub fn needs_name(self) -> bool {
+    pub fn is_unused(self) -> bool {
+        self != Self::InUse
+    }
+
+    /// Whether "select all" can take it along. What looks like a database is chosen by itself.
+    #[must_use]
+    pub fn goes_with_all(self) -> bool {
+        self.is_unused() && self != Self::LikelyData
+    }
+
+    /// Whether it goes only when a person agreed to lose what is in it.
+    #[must_use]
+    pub fn may_hold_data(self) -> bool {
         matches!(self, Self::LikelyData | Self::Unknown)
     }
 }
@@ -282,20 +294,19 @@ impl Rules {
         kind: ResourceKind,
         ids: &[String],
         token: &str,
-        typed_name: Option<&str>,
+        data_agreed: bool,
     ) -> Result<Confirmed, EngineError> {
         let all = self.list(client, kind).await?;
         let plan = plan(&client.profile, kind, ids, &all)?;
         if plan.token != token {
             return Ok(Confirmed::Changed(plan));
         }
-        if let Some(name) = &plan.type_name
-            && typed_name != Some(name)
-        {
+        if !plan.data.is_empty() && !data_agreed {
             return Err(EngineError::new(
                 ErrorCode::NameNeeded,
-                format!("The name that was typed is not {name}"),
-            ));
+                format!("{} may hold data, so it stays", plan.data.join(", ")),
+            )
+            .fix("Ask the user first"));
         }
         let mut outcomes = Vec::new();
         for target in plan.items {
@@ -463,17 +474,6 @@ fn plan(
         }
         items.push(resource);
     }
-    let data = items.iter().find(|item| item.status.needs_name());
-    if let Some(data) = data
-        && items.len() > 1
-    {
-        return Err(EngineError::new(
-            ErrorCode::NameNeeded,
-            format!("{} may hold data, so it is only removed alone", data.name),
-        )
-        .fix("Leave it out, or remove it by itself"));
-    }
-    let type_name = data.map(|data| data.name.clone());
     let mut token = Token::new("remove resources");
     token.add(profile);
     token.add(kind.word());
@@ -483,8 +483,9 @@ fn plan(
         parts.iter().for_each(|part| token.add(part));
     }
     items.sort_by(|a, b| a.name.cmp(&b.name));
+    let data = items.iter().filter(|item| item.status.may_hold_data());
     Ok(Plan {
-        warnings: items.iter().copied().filter_map(warning).collect(),
+        warnings: warnings(&items),
         items: items
             .iter()
             .map(|item| Target {
@@ -493,8 +494,23 @@ fn plan(
             })
             .collect(),
         token: token.finish(),
-        type_name,
+        data: data.map(|item| item.name.clone()).collect(),
     })
+}
+
+/// One for each, but the same words about many volumes would hide the others.
+fn warnings(items: &[&Resource]) -> Vec<String> {
+    let is_unknown = |item: &&&Resource| item.status == ResourceStatus::Unknown;
+    let unknown = items.iter().filter(is_unknown).count();
+    let items = items.iter();
+    let each = items.filter(|item| unknown < 2 || !is_unknown(item));
+    let mut all: Vec<_> = each.filter_map(|item| warning(item)).collect();
+    if unknown > 1 {
+        all.push(format!(
+            "Nothing says what is in {unknown} of these volumes. Their data cannot be brought back."
+        ));
+    }
+    all
 }
 
 fn warning(item: &Resource) -> Option<String> {
@@ -618,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unnamed_volume_never_goes_in_bulk() {
+    fn an_unnamed_volume_always_may_hold_data() {
         // Not even with a pattern that matches everything.
         let all = Rules::new(&[".*".into()]).unwrap();
         let path = "/var/lib/postgresql/data";
@@ -626,13 +642,12 @@ mod tests {
         let before = all.resource(ResourceKind::Volume, volume(HEX), &users);
         assert!(before.likely_data && before.status == ResourceStatus::InUse);
         let after = all.resource(ResourceKind::Volume, volume(HEX), &[]);
-        assert!(!after.status.in_bulk() && after.status.needs_name());
+        assert!(!after.status.in_bulk() && after.status.may_hold_data());
         let ids = [HEX.to_owned(), "x-venv".to_owned()];
         let other = all.resource(ResourceKind::Volume, volume("x-venv"), &[]);
-        let error = plan("p", ResourceKind::Volume, &ids, &[after.clone(), other]).unwrap_err();
-        assert_eq!(error.code, ErrorCode::NameNeeded);
-        let alone = plan("p", ResourceKind::Volume, &ids[..1], &[after]).unwrap();
-        assert_eq!(alone.type_name.as_deref(), Some(&HEX[..12]));
+        let plan = plan("p", ResourceKind::Volume, &ids, &[after, other]).unwrap();
+        assert_eq!(plan.data, [&HEX[..12]]);
+        assert_eq!(plan.warnings.len(), 1);
     }
 
     #[test]
@@ -697,6 +712,18 @@ mod tests {
         assert_eq!(owner(Some("other"), &both), Owner::Project("other".into()));
         assert_eq!(owner(None, &[]), Owner::Nobody);
         assert_eq!(owner(None, &[user("c", None, "v", "/x")]), Owner::Nobody);
+    }
+
+    #[test]
+    fn many_unknown_volumes_share_a_warning() {
+        let make = |name: &str| rules().resource(ResourceKind::Volume, volume(name), &[]);
+        let all = [make("one"), make("two"), make("shop_db"), make("a-venv")];
+        let ids = all.each_ref().map(|one| one.id.clone());
+        let plan = plan("p", ResourceKind::Volume, &ids, &all).unwrap();
+        assert_eq!(plan.data.len(), 3);
+        assert_eq!(plan.warnings.len(), 2, "{:?}", plan.warnings);
+        assert!(plan.warnings[0].starts_with("shop_db is named like a database"));
+        assert!(plan.warnings[1].contains("in 2 of these volumes"));
     }
 
     #[test]
@@ -768,7 +795,7 @@ mod tests {
 
         // While the removal is under way.
         docker.set_after_removal("a-venv", &[uses_volume("b-venv")]);
-        let done = rules.remove(&client, kind, &ids, &plan.token, None).await;
+        let done = rules.remove(&client, kind, &ids, &plan.token, false).await;
         let Confirmed::Done(done) = done.unwrap() else {
             panic!("nothing changed before it began");
         };
@@ -787,25 +814,23 @@ mod tests {
         docker.set(&[]);
         let plan = rules.plan(&client, kind, &ids).await.unwrap();
         docker.set(&[uses_volume("a-venv")]);
-        let done = rules.remove(&client, kind, &ids, &plan.token, None).await;
+        let done = rules.remove(&client, kind, &ids, &plan.token, false).await;
         assert_eq!(done.unwrap_err().code, ErrorCode::InUse);
         assert_eq!(docker.changes().len(), 2, "nothing more was removed");
     }
 
     #[tokio::test]
-    async fn data_goes_only_with_its_name() {
+    async fn data_goes_only_when_agreed() {
         let volumes = [testkit::volume("shop_db", None)];
         let (docker, client, _folder) = connected(&volumes).await;
         let ids = ["shop_db".to_owned()];
         let (rules, kind) = (rules(), ResourceKind::Volume);
         let plan = rules.plan(&client, kind, &ids).await.unwrap();
-        for typed in [None, Some(""), Some("shop_d"), Some("Shop_db")] {
-            let done = rules.remove(&client, kind, &ids, &plan.token, typed).await;
-            assert_eq!(done.unwrap_err().code, ErrorCode::NameNeeded, "{typed:?}");
-        }
+        assert_eq!(plan.data, ids);
+        let done = rules.remove(&client, kind, &ids, &plan.token, false).await;
+        assert_eq!(done.unwrap_err().code, ErrorCode::NameNeeded);
         assert_eq!(docker.changes(), Vec::<String>::new());
-        let typed = Some("shop_db");
-        let done = rules.remove(&client, kind, &ids, &plan.token, typed).await;
+        let done = rules.remove(&client, kind, &ids, &plan.token, true).await;
         assert!(matches!(done, Ok(Confirmed::Done(done)) if done[0].result.is_ok()));
     }
 

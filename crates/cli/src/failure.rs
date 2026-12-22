@@ -77,6 +77,15 @@ impl Failure {
         )
     }
 
+    pub(crate) fn data_goes_alone(name: &str) -> Self {
+        Self::own(
+            "name_needed",
+            4,
+            format!("{name} may hold data, so it is only removed alone"),
+            "Leave it out, or remove it by itself",
+        )
+    }
+
     pub(crate) fn plan_changed() -> Self {
         Self::own(
             "plan_changed",

@@ -77,8 +77,8 @@ pub struct Plan {
     pub warnings: Vec<String>,
     /// Stands for the action, the profile, the items and the state that matters.
     pub token: String,
-    /// It may hold data, so a person has to type this first.
-    pub type_name: Option<String>,
+    /// The names of those that may hold data. A person has to agree to lose it.
+    pub data: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,7 +204,7 @@ fn plan(
         items: items.into_iter().map(|(target, _)| target).collect(),
         warnings,
         token,
-        type_name: None,
+        data: vec![],
     })
 }
 

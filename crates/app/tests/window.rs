@@ -1594,12 +1594,14 @@ mod window {
     }
 
     #[gpui_kit::test]
-    fn only_what_can_be_made_again_goes_in_bulk(cx: &mut TestAppContext) {
+    fn all_that_is_unused_can_be_ticked(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
         app.click("Volumes");
-        for name in ["old_postgres", "shop_pgdata", "packages", &UNNAMED[..12]] {
-            assert!(app.shows(name), "{name}");
+        for name in ["shop_pgdata", "packages"] {
             assert!(!app.shows(&format!("Select {name}")), "{name}");
+        }
+        for name in ["old_postgres", &UNNAMED[..12]] {
+            assert!(app.shows(&format!("Select {name}")), "{name}");
         }
         assert!(!app.shows("Remove shop_pgdata"), "in use");
         for name in ["shop-venv", "shop_node_modules", "fix_101-venv"] {
@@ -1613,11 +1615,14 @@ mod window {
         assert!(asked(&app).is_empty(), "Cancel has the focus");
         app.click("Remove 2 in shop");
         app.click("Remove");
-        assert_eq!(asked(&app), ["discard shop-venv shop_node_modules None"]);
+        assert_eq!(asked(&app), ["discard shop-venv shop_node_modules"]);
         assert!(!app.shows("shop-venv") && !app.shows("Remove 2 in shop"));
         assert!(app.shows("Remove 1 in fix_101"), "only that project's");
         app.click("Clear the selection in fix_101");
         assert!(!app.shows("Remove 1 in fix_101"));
+        app.click("Select old_postgres");
+        app.click("Clear the selection in shop");
+        assert!(!app.shows("Remove 1 in shop"));
     }
 
     #[gpui_kit::test]
@@ -1649,54 +1654,80 @@ mod window {
     }
 
     #[gpui_kit::test]
+    fn cleanup_is_about_the_open_section(cx: &mut TestAppContext) {
+        let fake = Fake::default();
+        // Only a stopped container uses it, and that needs it to start again.
+        let mut all = fake.resources.borrow().clone();
+        let networks = all.get_mut(&ResourceKind::Network).unwrap();
+        networks[1].status = engine::ResourceStatus::Unused;
+        fake.resources.replace(all);
+        let mut app = Opened::with(fake, Saved::default(), None, cx);
+        for (key, section, safe, never) in [
+            (
+                "cmd-1",
+                "containers",
+                "container shop / admin",
+                "container shop / db",
+            ),
+            ("cmd-2", "volumes", "volume shop-venv", "volume shop_pgdata"),
+            ("cmd-3", "images", "image tools:1", "image server:dev"),
+            (
+                "cmd-4",
+                "networks",
+                "network left_default",
+                "network shop_default",
+            ),
+        ] {
+            app.press(key);
+            app.click(&format!("Clean up {}", section));
+            assert!(app.shows(&format!("Clean up {safe}")), "{safe}");
+            assert!(!app.shows(&format!("Clean up {never}")), "{never}");
+            for other in ["container shop / admin", "volume shop-venv", "image tools:1"] {
+                let shown = app.shows(&format!("Clean up {other}"));
+                assert_eq!(shown, other == safe, "{other} in {section}");
+            }
+            app.press("enter");
+            assert!(!app.shows("Select all"), "Cancel has the focus");
+        }
+        assert!(asked(&app).is_empty());
+    }
+
+    #[gpui_kit::test]
     fn cleanup_removes_only_what_was_ticked(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
-        app.click("Clean up");
-        for safe in ["shop / admin", "tools:1", "left_default", "shop-venv"] {
-            let kind = match safe {
-                "tools:1" => "image",
-                "left_default" => "network",
-                "shop-venv" => "volume",
-                _ => "container",
-            };
-            assert!(app.shows(&format!("Clean up {kind} {safe}")), "{safe}");
-        }
-        for never in [
-            "container shop / db",
-            "volume old_postgres",
-            "volume shop_pgdata",
-        ] {
-            assert!(!app.shows(&format!("Clean up {never}")), "{never}");
-        }
-        app.press("enter");
-        assert!(!app.shows("Select all"), "Cancel has the focus");
-        app.click("Clean up");
+        app.click("Volumes");
+        app.click("Clean up volumes");
         app.click("Remove…");
         assert!(app.shows("Remove…"), "nothing is ticked");
         app.click("Select all");
+        assert!(app.shows("Remove 4…"), "not what looks like a database");
         app.click("Clear all");
         app.click("Select all volumes");
         app.click("Clean up volume shop-venv");
-        app.click("Clean up container shop / admin");
-        app.click("Remove 3…");
-        assert!(app.shows("Remove 3"));
+        app.click("Clean up volume old_postgres");
+        app.click("Remove 4…");
+        assert!(app.shows("Remove 4"));
+        app.press("enter");
+        assert!(!app.shows("Remove 4"), "the focus was on Cancel");
         assert!(asked(&app).is_empty());
-        app.click("Remove 3");
-        assert_eq!(
-            asked(&app),
-            [
-                "discard fix_101-venv shop_node_modules None",
-                "remove id-shop-admin-1 ",
-            ]
-        );
-        assert!(!app.shows("Remove 3") && !app.shows("Select all"));
+        app.click("Clean up volumes");
+        app.click("Select all");
+        app.click("Clean up volume shop-venv");
+        app.click("Clean up volume old_postgres");
+        app.click("Remove 4…");
+        app.click("Remove 4");
+        let expected =
+            format!("discard {UNNAMED} fix_101-venv old_postgres shop_node_modules with data");
+        assert_eq!(asked(&app), [expected]);
+        assert!(!app.shows("Remove 4") && !app.shows("Select all"));
+        assert!(app.shows("shop-venv"));
     }
 
     #[gpui_kit::test]
     fn a_cleaned_up_project_leaves_the_list(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
         app.click("archive");
-        app.click("Clean up");
+        app.click("Clean up containers");
         app.click("Clean up container archive / web");
         app.click("Clean up container shop / admin");
         app.click("Remove 2…");
@@ -1723,7 +1754,7 @@ mod window {
         }
         let mut app = Opened::with(fake, Saved::default(), None, cx);
         assert!(app.shows("old-shop") && app.shows("older-shop"));
-        app.click("Clean up");
+        app.click("Clean up containers");
         assert!(!app.shows("Clean up project shop"), "it has containers");
         app.click("Clean up project old-shop");
         app.click("Remove 1…");
@@ -1735,7 +1766,8 @@ mod window {
     #[gpui_kit::test]
     fn cleanup_asks_again_when_something_changed(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
-        app.click("Clean up");
+        app.click("Images");
+        app.click("Clean up images");
         app.click("Clean up image tools:1");
         app.click("Remove 1…");
         app.fake.token.replace("new".into());
@@ -1748,20 +1780,15 @@ mod window {
     }
 
     #[gpui_kit::test]
-    fn a_volume_with_data_needs_its_name(cx: &mut TestAppContext) {
+    fn a_volume_with_data_asks_once(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
         app.click("Volumes");
         app.click("Remove old_postgres");
+        app.press("enter");
+        assert!(asked(&app).is_empty(), "Cancel has the focus");
+        app.click("Remove old_postgres");
         app.click("Remove");
-        app.click("Type old_postgres to confirm");
-        app.write("old_postgre");
-        app.click("Remove");
-        assert!(asked(&app).is_empty());
-        app.click("Type old_postgres to confirm");
-        app.press("end");
-        app.write("s");
-        app.click("Remove");
-        assert_eq!(asked(&app), ["discard old_postgres Some(\"old_postgres\")"]);
+        assert_eq!(asked(&app), ["discard old_postgres with data"]);
         assert!(!app.shows("old_postgres"));
     }
 
@@ -1818,7 +1845,9 @@ mod window {
         app.press("down");
         app.press("down");
         app.press("space");
-        assert!(!app.shows("Remove 1 in shop"), "it may hold data");
+        assert!(app.shows("Remove 1 in shop"), "one with data, by hand");
+        app.press("space");
+        assert!(!app.shows("Remove 1 in shop"));
         app.press("down");
         app.press("space");
         assert!(app.shows("Remove 1 in shop"));
@@ -1830,7 +1859,7 @@ mod window {
         app.press("cmd-k");
         app.write("Select all 2");
         app.press("enter");
-        assert!(app.shows("Remove 2 in shop"));
+        assert!(app.shows("Remove 2 in shop"), "without the database");
         assert!(asked(&app).is_empty());
     }
 

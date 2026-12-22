@@ -14,10 +14,10 @@
 | ----------- | ----------------- | ------------------------------------------------------------------ | ----------------------- |
 | In use      | Volume, image     | Any container uses it, also a stopped one                          | None                    |
 | In use      | Network           | A running container uses it                                        | None                    |
-| Unused      | Image, network    | Not in use                                                         | Tick, in bulk           |
-| Rebuildable | Volume            | Not in use, matches a pattern in `rebuildable`, is not likely data | Tick, in bulk           |
-| Likely data | Volume            | Not in use, was mounted at a database path, or is named like one   | One at a time, type its name |
-| Unknown     | Volume            | Anything else                                                      | One at a time, type its name |
+| Unused      | Image, network    | Not in use                                                         | Tick                    |
+| Rebuildable | Volume            | Not in use, matches a pattern in `rebuildable`, is not likely data | Tick                    |
+| Likely data | Volume            | Not in use, was mounted at a database path, or is named like one   | Tick, with a warning    |
+| Unknown     | Volume            | Anything else                                                      | Tick, with a warning    |
 
 - **Likely data wins** over a rebuildable pattern.
 - Database paths: `/var/lib/postgresql`, `/var/lib/mysql`, `/data` and below, `/var/lib/redis`, `/bitnami`. Names with `pgdata`, `postgres`, `mysql`, `mariadb`, `mongo`, `redis` or `db`. An unnamed volume whose container is gone has no path left, so it is **Unknown**.
@@ -30,7 +30,7 @@
 
 ## CLI
 
-`volumes`, `images` and `networks`, with the same statuses, and `rm` for each. Removal is two steps (13). A likely-data or unknown volume is refused without a terminal. `--removable` lists only what can be removed in bulk.
+`volumes`, `images` and `networks`, with the same statuses, and `rm` for each. Removal is two steps (13). A likely-data or unknown volume goes alone, with its name typed, and is refused without a terminal. `--removable` lists only what loses nothing.
 
 ## Sizes
 
@@ -39,16 +39,16 @@ Volume sizes come only from `/system/df`. It can take many seconds, so list firs
 ## Acceptance
 
 - Unit tests for every status, and for likely data over rebuildable.
-- An unnamed Postgres volume is never in a bulk removal, before or after its container is removed.
+- An unnamed Postgres volume is never offered while a container uses it, also a stopped one, and always warns after that.
 - Live tests with labelled objects: remove an unused volume, image and network; a volume that comes into use while the dialog is open is not removed.
 - The code has no call to a prune endpoint, and a test or lint checks that.
 
 ## As built
 
-- `engine/src/resources.rs` holds every rule: statuses, what a removal needs, and the read right before each delete. `Engine::resources`, `volume_sizes`, `plan_resource_removal` and `remove_resources` are for all front ends. A plan with `type_name` needs that name typed.
-- A volume with data goes **alone**. The engine refuses it next to other items, not only the window.
+- `engine/src/resources.rs` holds every rule: statuses, what a removal needs, and the read right before each delete. `Engine::resources`, `volume_sizes`, `plan_resource_removal` and `remove_resources` are for all front ends. A plan with `data` names the volumes that may hold data, and is refused without `data_agreed`.
+- In the window, one question with a **Remove** button is enough, also for several volumes with data. It names them all and warns. "Select all" leaves out likely data. The CLI is stricter: agents use it.
 - `db` counts as a word, or at the start or end of one, so that `sandbox-venv` is not a database. The other names count anywhere.
-- An unnamed volume is never rebuildable, whatever the pattern. It is shown and typed by the first 12 characters of its ID.
+- An unnamed volume is never rebuildable, whatever the pattern. It is shown by the first 12 characters of its ID.
 - An image is removed name by name and without its untagged parents (`noprune`), because Docker wants force to remove one with several names by its ID.
 - A network that only stopped containers use can be removed. The question says that they need it to start again.
 - The Docker library cannot send the `type` filter of `/system/df`, so the engine adds it to the request. Before that, the question before deleting a profile never showed the size of its volumes.
@@ -59,5 +59,5 @@ Volume sizes come only from `/system/df`. It can take many seconds, so list firs
 - `limeade volumes --sizes` waits for the sizes. Without it they are `null`.
 - Changing `rebuildable` needs a new start of the app.
 - A click on a row opens its details at the right, as for a container. `↩` opens them first, and then follows **Used by**.
-- **Clean up**, at the right of the tab bar, lists what can go in bulk in all projects, and stopped containers. Nothing is ticked at first. It uses the plans of the engine, one per kind, so rules 4 and 5 hold there too: a volume that may hold data is only counted, with a link to the list. The CLI has the same with `--removable` and `rm`.
-- A project whose last container was cleaned up leaves the list, unlike one that went down with **Compose down**. Projects without containers have a group of their own in **Clean up**. They are only forgotten: nothing is deleted.
+- **Clean up**, at the right of the tab bar, is about the open section: stopped containers, or the volumes, images or networks that no container uses, in all projects. A network that a stopped container needs is not listed. Nothing is ticked at first. It uses the plan of the engine. The CLI has `rm`, and `--removable` for what loses nothing.
+- A project whose last container was cleaned up leaves the list, unlike one that went down with **Compose down**. Projects without containers have a group of their own under the containers in **Clean up**. They are only forgotten: nothing is deleted.

@@ -37,13 +37,13 @@ pub trait Backend {
     /// By the name of the volume.
     fn volume_sizes(&self) -> Answer<BTreeMap<String, u64>>;
     fn plan_resources(&self, kind: ResourceKind, ids: Vec<String>) -> Answer<Plan>;
-    /// `typed` is what the user wrote, when the plan asks for a name.
+    /// `data_agreed` says that the user saw what may hold data, and agreed.
     fn remove_resources(
         &self,
         kind: ResourceKind,
         ids: Vec<String>,
         token: String,
-        typed: Option<String>,
+        data_agreed: bool,
     ) -> Answer<Confirmed>;
     /// Follows another profile from now on, and lets go of the last one.
     fn switch(&self, profile: &str) -> watch::Receiver<Snapshot>;
@@ -236,12 +236,12 @@ impl Backend for Live {
         kind: ResourceKind,
         ids: Vec<String>,
         token: String,
-        typed: Option<String>,
+        data_agreed: bool,
     ) -> Answer<Confirmed> {
         let engine = self.engine.clone();
         self.ask(async move |client: Client| {
             engine
-                .remove_resources(&client, kind, &ids, &token, typed.as_deref())
+                .remove_resources(&client, kind, &ids, &token, data_agreed)
                 .await
         })
     }

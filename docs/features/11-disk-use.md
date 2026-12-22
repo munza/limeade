@@ -16,7 +16,7 @@
 | Containers  | Sum of `SizeRw`                                        | Count, and how many are stopped         |
 | Other       | Used space on the data disk, less the rows above, at least 0 | "Container logs and Docker's own files" |
 
-- **Can be removed** is what 10 allows in bulk, not Docker's own `Reclaimable`: Docker counts data volumes as reclaimable. For images, use `Size` less `SharedSize`, and say "at least".
+- **Can be removed** is what 10 can remove without losing anything, not Docker's own `Reclaimable`: Docker counts data volumes as reclaimable. For images, use `Size` less `SharedSize`, and say "at least".
 - **Used space** needs `df` inside the VM: `colima ssh --profile <name> -- df -B1 /var/lib/docker`. It only reads. If it fails, leave out the Other row and add up the rest. On Colima 0.10.3 this path is the data disk, the one whose size `colima list` gives. Linux is on a separate disk (`/`, 20 GB) and is not counted. On a profile without a separate data disk, the numbers include Linux.
 - **Review** opens that section with only the removable items, in all projects, and **Show all** to leave.
 - Nothing is removed on this page. Build cache has no clear button, because the app never calls a prune endpoint. Copied commands include `--context` for the profile.

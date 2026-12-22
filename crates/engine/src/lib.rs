@@ -379,17 +379,17 @@ impl Engine {
     }
 
     /// Removes what a plan showed, if it is still true. Reads each once more right before it goes,
-    /// and never uses force. `typed_name` is what a person typed for [`Plan::type_name`].
+    /// and never uses force. `data_agreed` says that a person saw [`Plan::data`] and agreed.
     pub async fn remove_resources(
         &self,
         client: &Client,
         kind: ResourceKind,
         ids: &[String],
         token: &str,
-        typed_name: Option<&str>,
+        data_agreed: bool,
     ) -> Result<Confirmed, EngineError> {
         self.rules
-            .remove(client, kind, ids, token, typed_name)
+            .remove(client, kind, ids, token, data_agreed)
             .await
     }
 
