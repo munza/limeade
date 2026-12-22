@@ -9,15 +9,16 @@ use bollard::{
     API_DEFAULT_VERSION, Docker,
     container::LogOutput,
     models::{
-        ContainerInspectResponse, ContainerSummary, ContainerSummaryHealthStatusEnum,
-        ContainerSummaryStateEnum, EventMessage, EventMessageTypeEnum, MountPoint, PortSummary,
-        PortSummaryTypeEnum,
+        ContainerInspectResponse, ContainerStatsResponse, ContainerSummary,
+        ContainerSummaryHealthStatusEnum, ContainerSummaryStateEnum, EventMessage,
+        EventMessageTypeEnum, MountPoint, PortSummary, PortSummaryTypeEnum,
     },
     query_parameters::{
         ListContainersOptionsBuilder, ListVolumesOptions, LogsOptionsBuilder,
-        RemoveContainerOptionsBuilder, WaitContainerOptionsBuilder,
+        RemoveContainerOptionsBuilder, StatsOptionsBuilder, WaitContainerOptionsBuilder,
     },
 };
+use bytes::Bytes;
 use futures_util::{Stream, StreamExt, stream};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -269,21 +270,78 @@ impl Connection {
             let mut buffer = LineBuffer::new(request.tail);
             let mut pieces = std::pin::pin!(self.docker.logs(id, Some(options.build())));
             while let Some(piece) = pieces.next().await {
-                match piece {
-                    Ok(LogOutput::StdErr { message }) => buffer.push(LogStream::Stderr, &message),
-                    Ok(
-                        LogOutput::StdOut { message }
-                        | LogOutput::Console { message }
-                        | LogOutput::StdIn { message },
-                    ) => buffer.push(LogStream::Stdout, &message),
-                    Err(error) => return Err(failed("The logs could not be read", &error)),
-                }
+                let (stream, bytes) = log_piece(piece)?;
+                buffer.push(stream, &bytes);
             }
             Ok(buffer.into_logs())
         };
         tokio::time::timeout(LOGS_TIMEOUT, read)
             .await
             .unwrap_or_else(|_elapsed| Err(no_answer(LOGS_TIMEOUT)))
+    }
+
+    /// Pieces of a log as they come. With `since`, lines of that same second come again.
+    pub(crate) fn follow_logs(
+        &self,
+        id: &str,
+        tail: Option<usize>,
+        since: Option<OffsetDateTime>,
+    ) -> impl Stream<Item = Result<(LogStream, Bytes), EngineError>> + use<> {
+        let tail = tail.map_or_else(|| "all".to_owned(), |tail| tail.to_string());
+        let mut options = LogsOptionsBuilder::new()
+            .follow(true)
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .tail(&tail);
+        if let Some(since) = since {
+            options = options.since(i32::try_from(since.unix_timestamp()).unwrap_or(i32::MAX));
+        }
+        self.docker.logs(id, Some(options.build())).map(log_piece)
+    }
+
+    /// Whether a container runs, and since when.
+    pub(crate) async fn run(&self, id: &str) -> Result<Run, EngineError> {
+        let inspect = self.docker.inspect_container(id, None);
+        let inspected = tokio::time::timeout(LIST_TIMEOUT, inspect)
+            .await
+            .map_err(|_elapsed| no_answer(LIST_TIMEOUT))?
+            .map_err(|error| failed("The container could not be read", &error))?;
+        let Details {
+            exit_code,
+            started_at,
+            finished_at,
+            ..
+        } = details(&inspected);
+        let state = inspected.state.unwrap_or_default();
+        let restarting = state.restarting.unwrap_or(false);
+        Ok(Run {
+            // Docker calls a container that waits for its next start running too.
+            running: state.running.unwrap_or(false) && !restarting,
+            restarting,
+            started_at,
+            finished_at,
+            exit_code,
+        })
+    }
+
+    pub(crate) fn stats(
+        &self,
+        id: &str,
+    ) -> impl Stream<Item = Result<ContainerStatsResponse, bollard::errors::Error>> + use<> {
+        let options = StatsOptionsBuilder::new().stream(true).build();
+        self.docker.stats(id, Some(options))
+    }
+
+    /// The counters of this moment only, which Docker gives at once.
+    pub(crate) async fn stats_now(&self, id: &str) -> Option<ContainerStatsResponse> {
+        let options = StatsOptionsBuilder::new()
+            .stream(false)
+            .one_shot(true)
+            .build();
+        let mut answers = pin!(self.docker.stats(id, Some(options)));
+        let answer = tokio::time::timeout(LIST_TIMEOUT, answers.next()).await;
+        answer.ok().flatten()?.ok()
     }
 
     async fn read_containers(&self, cache: &mut DetailsCache) -> Result<Vec<Listed>, EngineError> {
@@ -355,6 +413,30 @@ impl Connection {
             (&a.container.name, &a.container.id).cmp(&(&b.container.name, &b.container.id))
         });
         Ok(listed)
+    }
+}
+
+/// One run of a container.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Run {
+    pub(crate) running: bool,
+    pub(crate) restarting: bool,
+    pub(crate) started_at: Option<OffsetDateTime>,
+    pub(crate) finished_at: Option<OffsetDateTime>,
+    pub(crate) exit_code: Option<i64>,
+}
+
+fn log_piece(
+    piece: Result<LogOutput, bollard::errors::Error>,
+) -> Result<(LogStream, Bytes), EngineError> {
+    match piece {
+        Ok(LogOutput::StdErr { message }) => Ok((LogStream::Stderr, message)),
+        Ok(
+            LogOutput::StdOut { message }
+            | LogOutput::Console { message }
+            | LogOutput::StdIn { message },
+        ) => Ok((LogStream::Stdout, message)),
+        Err(error) => Err(failed("The logs could not be read", &error)),
     }
 }
 

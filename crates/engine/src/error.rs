@@ -23,6 +23,8 @@ pub enum ErrorCode {
     StartFailed,
     /// It started, and ended with an error at once.
     ExitedAtOnce,
+    /// It has to run for this.
+    ContainerStopped,
     TimedOut,
 }
 
@@ -63,6 +65,11 @@ impl EngineError {
             format!("There is no project {name}"),
         )
         .fix("List the projects to see their names")
+    }
+
+    #[must_use]
+    pub fn container_stopped(name: &str) -> Self {
+        Self::new(ErrorCode::ContainerStopped, format!("{name} does not run")).fix("Start it first")
     }
 
     pub(crate) fn no_longer_exists() -> Self {

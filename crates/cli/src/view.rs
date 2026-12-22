@@ -486,7 +486,7 @@ pub(crate) struct Logs {
 }
 
 #[derive(Debug, Serialize)]
-struct LogLine {
+pub(crate) struct LogLine {
     at: Option<String>,
     stream: &'static str,
     /// Without ANSI codes.
@@ -499,16 +499,7 @@ struct LogLine {
 
 impl Logs {
     pub(crate) fn new(container: &str, logs: engine::Logs) -> Self {
-        let lines = logs.lines.into_iter().map(|line| LogLine {
-            at: line.at.and_then(|at| at.format(&Rfc3339).ok()),
-            stream: match line.stream {
-                LogStream::Stdout => "stdout",
-                LogStream::Stderr => "stderr",
-            },
-            text: anstream::adapter::strip_str(&line.text).to_string(),
-            cut: line.cut,
-            raw: line.text,
-        });
+        let lines = logs.lines.into_iter().map(LogLine::from);
         Self {
             container: container.to_owned(),
             more: logs.more,
@@ -524,12 +515,140 @@ impl Text for Logs {
             text.push_str("[older lines left out, use --tail for more]\n");
         }
         for line in &self.lines {
-            text.push_str(if style.terminal {
-                &line.raw
-            } else {
-                &line.text
-            });
-            text.push_str(if line.cut { " [cut]\n" } else { "\n" });
+            text.push_str(&line.text(style));
+        }
+        text
+    }
+}
+
+impl From<engine::LogLine> for LogLine {
+    fn from(line: engine::LogLine) -> Self {
+        Self {
+            at: line.at.and_then(|at| at.format(&Rfc3339).ok()),
+            stream: match line.stream {
+                LogStream::Stdout => "stdout",
+                LogStream::Stderr => "stderr",
+            },
+            text: anstream::adapter::strip_str(&line.text).to_string(),
+            cut: line.cut,
+            raw: line.text,
+        }
+    }
+}
+
+impl Text for LogLine {
+    fn text(&self, style: &Style) -> String {
+        let text = if style.terminal {
+            &self.raw
+        } else {
+            &self.text
+        };
+        let end = if self.cut { " [cut]\n" } else { "\n" };
+        format!("{text}{end}")
+    }
+}
+
+/// Between two runs of a container, in a log that is followed.
+#[derive(Debug, Serialize)]
+pub(crate) struct LogEnd {
+    ended: LogEnded,
+}
+
+#[derive(Debug, Serialize)]
+struct LogEnded {
+    at: Option<String>,
+    exit_code: Option<i64>,
+    ran_seconds: Option<u64>,
+    /// Docker starts it again by itself, and its log goes on.
+    restarting: bool,
+}
+
+impl From<engine::Ended> for LogEnd {
+    fn from(ended: engine::Ended) -> Self {
+        Self {
+            ended: LogEnded {
+                at: ended.at.and_then(|at| at.format(&Rfc3339).ok()),
+                exit_code: ended.exit_code,
+                ran_seconds: ended.ran_for.map(|ran| ran.as_secs()),
+                restarting: ended.restarting,
+            },
+        }
+    }
+}
+
+impl Text for LogEnd {
+    fn text(&self, _: &Style) -> String {
+        let code = self.ended.exit_code;
+        let code = code.map_or_else(String::new, |code| format!(" with code {code}"));
+        let ran = self.ended.ran_seconds;
+        let ran = ran.map_or_else(String::new, |ran| format!(" after {ran} s"));
+        format!("[exited{code}{ran}]\n")
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Usage {
+    id: String,
+    name: String,
+    /// Of one core.
+    cpu_percent: f64,
+    memory_bytes: u64,
+    memory_limit_bytes: u64,
+}
+
+impl Usage {
+    pub(crate) fn new(name: &str, reading: &engine::Reading) -> Self {
+        Self {
+            id: reading.id.clone(),
+            name: name.to_owned(),
+            cpu_percent: (reading.stats.cpu_percent * 100.).round() / 100.,
+            memory_bytes: reading.stats.memory,
+            memory_limit_bytes: reading.stats.memory_limit,
+        }
+    }
+
+    fn cells(&self) -> Vec<(Color, String)> {
+        let megabytes = |bytes: u64| format!("{} MB", bytes >> 20);
+        [
+            self.name.clone(),
+            format!("{:.1}%", self.cpu_percent),
+            megabytes(self.memory_bytes),
+            megabytes(self.memory_limit_bytes),
+        ]
+        .map(|text| (Color::None, text))
+        .into()
+    }
+}
+
+impl Text for Usage {
+    fn text(&self, _: &Style) -> String {
+        let cells = self.cells().into_iter().map(|(_, text)| text);
+        cells.collect::<Vec<_>>().join("  ") + "\n"
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Usages {
+    containers: Vec<Usage>,
+    /// They gave no reading, usually because they ended meanwhile.
+    missing: Vec<String>,
+}
+
+impl Usages {
+    pub(crate) fn new(containers: Vec<Usage>, missing: Vec<String>) -> Self {
+        Self {
+            containers,
+            missing,
+        }
+    }
+}
+
+impl Text for Usages {
+    fn text(&self, style: &Style) -> String {
+        let rows: Vec<_> = self.containers.iter().map(Usage::cells).collect();
+        let mut text = table(style, &["NAME", "CPU", "MEMORY", "LIMIT"], &rows);
+        if !self.missing.is_empty() {
+            text.push_str(&format!("[no reading: {}]\n", self.missing.join(", ")));
         }
         text
     }

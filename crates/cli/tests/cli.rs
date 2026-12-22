@@ -193,6 +193,73 @@ mod cli {
     }
 
     #[tokio::test]
+    async fn follows_a_log_until_the_container_ends_for_good() {
+        let (colima, docker) = running();
+        docker.set_logs(&[(1, "2026-01-01T10:00:01Z one\n")]);
+        let run = |state: &str, started: u32, finished: u32| {
+            json!({
+                "Status": state, "Running": state != "exited", "Restarting": state == "restarting",
+                "ExitCode": 3, "StartedAt": format!("2026-01-01T10:00:{started:02}Z"),
+                "FinishedAt": format!("2026-01-01T10:00:{finished:02}Z"),
+            })
+        };
+        docker.set_run("web", run("running", 0, 0));
+        let changes = async {
+            docker.until(|docker| docker.log_streams() == 1).await;
+            docker.set_run("web", run("restarting", 0, 4));
+            docker.end_logs();
+            docker.until(|docker| docker.log_streams() == 0).await;
+            docker.set_run("web", run("running", 6, 4));
+            docker.until(|docker| docker.log_streams() == 1).await;
+            docker.log(2, "2026-01-01T10:00:07Z two\n");
+            docker.set_run("web", run("exited", 6, 8));
+            docker.end_logs();
+        };
+        let args = ["logs", "web", "--follow", "--json"];
+        let (output, ()) = tokio::join!(self::run(&colima, &args), changes);
+        let text = String::from_utf8(output.stdout).unwrap();
+        let lines: Vec<Value> = text.lines().map(|line| line.parse().unwrap()).collect();
+        let short: Vec<Value> = lines
+            .iter()
+            .map(|line| match &line["data"]["ended"] {
+                Value::Null => line["data"]["text"].clone(),
+                ended => json!([
+                    ended["exit_code"],
+                    ended["ran_seconds"],
+                    ended["restarting"]
+                ]),
+            })
+            .collect();
+        assert_eq!(
+            json!(short),
+            json!(["one", [3, 4, true], "two", [3, 2, false]])
+        );
+        assert_eq!(output.status.code(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn reads_cpu_and_memory() {
+        let (colima, _docker) = running();
+        let (code, all) = json(&colima, &["stats"]).await;
+        assert_eq!(code, 0);
+        let expected = |name: &str| {
+            json!({
+                "id": name, "name": name, "cpu_percent": 50.0, "memory_bytes": 70,
+                "memory_limit_bytes": 1000,
+            })
+        };
+        assert_eq!(
+            all["data"]["containers"],
+            json!([expected("db"), expected("web")])
+        );
+        let (code, stopped) = json(&colima, &["stats", "job"]).await;
+        assert_eq!(
+            (code, stopped["error"]["code"].as_str()),
+            (1, Some("container_stopped"))
+        );
+    }
+
+    #[tokio::test]
     async fn waits_for_a_change() {
         let (colima, docker) = running();
         let args = ["wait", "job", "--for", "exited", "--timeout", "30s"];

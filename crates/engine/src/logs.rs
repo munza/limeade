@@ -104,6 +104,16 @@ impl LineBuffer {
         }
     }
 
+    /// Whole lines so far.
+    pub(crate) fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Whole lines so far. A line without its end waits for the rest.
+    pub(crate) fn take_lines(&mut self) -> Vec<LogLine> {
+        std::mem::take(&mut self.lines).into()
+    }
+
     pub(crate) fn into_logs(mut self) -> Logs {
         let open = std::mem::take(&mut self.open);
         for (stream, line) in [LogStream::Stdout, LogStream::Stderr].into_iter().zip(open) {

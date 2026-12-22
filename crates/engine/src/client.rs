@@ -1,10 +1,12 @@
 use std::fmt;
 
 use time::OffsetDateTime;
+use tokio::sync::mpsc;
 
 use crate::{
-    Container, EngineError, Host, LogRequest, Logs,
+    Container, EngineError, Host, LogRequest, LogUpdate, Logs, Reading,
     docker::Connection,
+    follow, stats,
     watch::{self, Target},
 };
 
@@ -84,6 +86,20 @@ impl Client {
 
     pub async fn details(&self, id: &str) -> Result<ContainerDetails, EngineError> {
         self.connection.details(id).await
+    }
+
+    /// A container's log from its last `tail` lines on, also after it restarts. Dropping the
+    /// receiver closes the stream. Needs a Tokio runtime.
+    #[must_use]
+    pub fn follow(&self, id: &str, tail: usize) -> mpsc::Receiver<Result<LogUpdate, EngineError>> {
+        follow::follow(self.connection.clone(), id.to_owned(), tail)
+    }
+
+    /// CPU and memory of running containers, about once a second, or every 5 s for more than 30.
+    /// Dropping the receiver closes the streams. Needs a Tokio runtime.
+    #[must_use]
+    pub fn stats(&self, ids: Vec<String>) -> mpsc::Receiver<Reading> {
+        stats::stats(self.connection.clone(), ids)
     }
 
     /// The end of a container's log.

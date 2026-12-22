@@ -1,8 +1,8 @@
-use std::{io, process::ExitCode};
+use std::{collections::BTreeMap, io, process::ExitCode, time::Duration};
 
 use engine::{
-    Action, Confirmed, Container, Engine, EngineError, Goal, LogRequest, Outcome, Target,
-    find_container,
+    Action, Client, Confirmed, Container, ContainerState, Engine, EngineError, Goal, LogRequest,
+    LogUpdate, Outcome, Target, find_container,
 };
 use futures_util::StreamExt;
 
@@ -13,9 +13,32 @@ use crate::{
     view,
 };
 
+/// Two readings a second apart are enough. More only against a hang.
+const STATS_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub(crate) async fn run(args: &Args, output: &Output) -> io::Result<ExitCode> {
     // `profiles` is about all of them.
     let profile = (!matches!(args.command, Command::Profiles)).then_some(args.profile.as_str());
+    let followed = match &args.command {
+        Command::Logs {
+            container,
+            tail,
+            follow: true,
+            ..
+        } => Some(follow_logs(args, output, container, usize::from(*tail)).await),
+        Command::Stats {
+            containers,
+            project,
+            follow: true,
+        } => Some(follow_stats(args, output, containers, project.as_ref()).await),
+        _ => None,
+    };
+    if let Some(followed) = followed {
+        return match followed {
+            Ok(code) => code,
+            Err(error) => output.failure(profile, &error.into()),
+        };
+    }
     match read(args, output).await {
         Ok(data) => data.print(output, profile),
         Err(error) => output.failure(profile, &error.into()),
@@ -125,6 +148,122 @@ async fn remove(
     })
 }
 
+/// Ends when the container does, unless Docker starts it again.
+async fn follow_logs(
+    args: &Args,
+    output: &Output,
+    container: &str,
+    tail: usize,
+) -> Result<io::Result<ExitCode>, EngineError> {
+    let profile = args.profile.as_str();
+    let client = Engine::discover()?.connect(profile).await?;
+    let containers = client.containers().await?;
+    let found = find_container(&containers, container)?;
+    let mut updates = client.follow(&found.id, tail);
+    while let Some(update) = updates.recv().await {
+        let printed = match update? {
+            LogUpdate::Lines(lines) => lines.into_iter().try_for_each(|line| {
+                output
+                    .result(Some(profile), &view::LogLine::from(line))
+                    .map(drop)
+            }),
+            LogUpdate::Ended(ended) => {
+                let printed = output
+                    .result(Some(profile), &view::LogEnd::from(ended))
+                    .map(drop);
+                if printed.is_ok() && !ended.restarting {
+                    return Ok(Ok(ExitCode::SUCCESS));
+                }
+                printed
+            }
+        };
+        if let Err(error) = printed {
+            return Ok(Err(error));
+        }
+    }
+    Ok(Ok(ExitCode::SUCCESS))
+}
+
+/// The running containers asked for, or all of them.
+async fn running(
+    client: &Client,
+    asked: &[String],
+    project: Option<&String>,
+) -> Result<BTreeMap<String, String>, EngineError> {
+    let containers = client.containers().await?;
+    let picked: Vec<&Container> = if asked.is_empty() && project.is_none() {
+        containers.iter().collect()
+    } else {
+        let which = Which {
+            containers: asked.to_vec(),
+            project: project.cloned(),
+        };
+        pick(&containers, &which, |_| true)?
+    };
+    let runs = |container: &Container| container.state == ContainerState::Running;
+    if let Some(stopped) = picked
+        .iter()
+        .find(|container| !asked.is_empty() && !runs(container))
+    {
+        return Err(EngineError::container_stopped(&stopped.name));
+    }
+    let picked = picked.into_iter().filter(|container| runs(container));
+    Ok(picked
+        .map(|container| (container.id.clone(), container.name.clone()))
+        .collect())
+}
+
+async fn follow_stats(
+    args: &Args,
+    output: &Output,
+    asked: &[String],
+    project: Option<&String>,
+) -> Result<io::Result<ExitCode>, EngineError> {
+    let profile = args.profile.as_str();
+    let client = Engine::discover()?.connect(profile).await?;
+    let names = running(&client, asked, project).await?;
+    let mut readings = client.stats(names.keys().cloned().collect());
+    while let Some(reading) = readings.recv().await {
+        let Some(name) = names.get(&reading.id) else {
+            continue;
+        };
+        let usage = view::Usage::new(name, &reading);
+        if let Err(error) = output.result(Some(profile), &usage) {
+            return Ok(Err(error));
+        }
+    }
+    Ok(Ok(ExitCode::SUCCESS))
+}
+
+/// One reading of each.
+async fn stats_once(
+    client: &Client,
+    asked: &[String],
+    project: Option<&String>,
+) -> Result<view::Usages, EngineError> {
+    let names = running(client, asked, project).await?;
+    let mut readings = client.stats(names.keys().cloned().collect());
+    let mut found = BTreeMap::new();
+    let read = async {
+        while found.len() < names.len()
+            && let Some(reading) = readings.recv().await
+        {
+            if let Some(name) = names.get(&reading.id) {
+                found
+                    .entry(name.clone())
+                    .or_insert_with(|| view::Usage::new(name, &reading));
+            }
+        }
+    };
+    // Out of time or not, what is missing is named.
+    drop(tokio::time::timeout(STATS_TIMEOUT, read).await);
+    let missing = names
+        .into_values()
+        .filter(|name| !found.contains_key(name))
+        .collect();
+    Ok(view::Usages::new(found.into_values().collect(), missing))
+}
+
 async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, EngineError> {
     let engine = Engine::discover()?;
     let profile = args.profile.as_str();
@@ -164,6 +303,7 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
             container,
             tail,
             since,
+            follow: _,
         } => {
             let client = engine.connect(profile).await?;
             let containers = client.containers().await?;
@@ -176,6 +316,14 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
                 &found.name,
                 client.logs(&found.id, request).await?,
             ))
+        }
+        Command::Stats {
+            containers,
+            project,
+            follow: _,
+        } => {
+            let client = engine.connect(profile).await?;
+            Box::new(stats_once(&client, containers, project.as_ref()).await?)
         }
         Command::Start(which) => act(&engine, profile, Action::Start, which).await?,
         Command::Stop(which) => act(&engine, profile, Action::Stop, which).await?,

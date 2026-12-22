@@ -3,9 +3,11 @@
 
 #[cfg(test)]
 mod live_write {
-    use std::process::Command;
+    use std::{process::Command, time::Duration};
 
-    use engine::{Action, Client, Confirmed, Container, Engine, ErrorCode, Outcome, Target};
+    use engine::{
+        Action, Client, Confirmed, Container, Engine, ErrorCode, LogUpdate, Outcome, Target,
+    };
     use futures_util::StreamExt;
 
     /// Containers and volumes of one test. Only what is listed here is removed at the end.
@@ -211,5 +213,84 @@ mod live_write {
         assert_eq!(act(&client, Action::Start, &[&id]).await[0].result, Ok(()));
         assert_eq!(act(&client, Action::Kill, &[&id]).await[0].result, Ok(()));
         assert!(!read(&client, &id).await.is_up());
+    }
+
+    async fn next<T>(updates: &mut tokio::sync::mpsc::Receiver<T>) -> T {
+        let next = tokio::time::timeout(Duration::from_secs(20), updates.recv());
+        next.await
+            .expect("an update in time")
+            .expect("the stream goes on")
+    }
+
+    #[tokio::test]
+    #[ignore = "makes containers in Colima"]
+    async fn follows_a_log_through_restarts() {
+        let (client, mut made) = start().await;
+        let script = "echo out; echo err >&2; sleep 1; exit 3";
+        for options in [
+            &["--restart", "on-failure:1"][..],
+            &["--restart", "on-failure:1", "-t"],
+        ] {
+            let id = made.container(&format!("log{}", options.len()), options, script);
+            let mut updates = client.follow(&id, 10);
+            made.docker(&["start", &id]).unwrap();
+            let (mut lines, mut ends) = (vec![], vec![]);
+            while ends.len() < 2 {
+                match next(&mut updates).await.unwrap() {
+                    LogUpdate::Lines(new) => lines.extend(new.into_iter().map(|line| line.text)),
+                    LogUpdate::Ended(ended) => ends.push((ended.exit_code, ended.restarting)),
+                }
+            }
+            lines.sort();
+            assert_eq!(lines, ["err", "err", "out", "out"], "each line once");
+            assert_eq!(ends[1], (Some(3), false));
+            assert!(ends[0].1, "it restarted: {ends:?}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "makes containers in Colima"]
+    async fn counts_cpu_and_memory_as_docker_does() {
+        let (client, mut made) = start().await;
+        // One full core, and enough memory to compare.
+        let script = "x=$(head -c 30000000 /dev/zero | tr '\\0' x); while :; do :; done";
+        let id = made.container("busy", &["--memory", "300m", "--cpus", "0.5"], script);
+        made.docker(&["start", &id]).unwrap();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let mut readings = client.stats(vec![id.clone()]);
+        let format = "{{.CPUPerc}} {{.MemPerc}}";
+        // At the same time, because each measures its own second.
+        let docker = made.docker.clone();
+        let args = [
+            "--context",
+            "colima",
+            "stats",
+            "--no-stream",
+            "--format",
+            format,
+            &id,
+        ]
+        .map(str::to_owned);
+        let theirs = tokio::task::spawn_blocking(move || {
+            Command::new(docker).args(args).output().unwrap().stdout
+        });
+        let mut ours = vec![];
+        for _ in 0..3 {
+            ours.push(next(&mut readings).await.stats);
+        }
+        let theirs = String::from_utf8(theirs.await.unwrap()).unwrap();
+        let percents: Vec<f64> = theirs
+            .split_whitespace()
+            .map(|text| text.trim_end_matches('%').parse().unwrap())
+            .collect();
+        let cpu = ours.iter().map(|stats| stats.cpu_percent).sum::<f64>() / 3.;
+        assert!((cpu / percents[0] - 1.).abs() < 0.05, "{cpu} and {theirs}");
+        let last = ours[2];
+        assert_eq!(last.memory_limit, 300 << 20);
+        let memory = f64::from(u32::try_from(last.memory).unwrap()) / f64::from(300 << 20) * 100.;
+        assert!(
+            (memory / percents[1] - 1.).abs() < 0.05,
+            "{memory} and {theirs}"
+        );
     }
 }

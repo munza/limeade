@@ -18,7 +18,8 @@ This feature builds the program, the output contract and the commands that only 
 | `logs <container>`              | The last 200 lines; `--tail N`, `--since 10m`                 | 13       |
 | `wait <container>`              | Returns when it is `--for running`, `healthy` or `exited`     | 13       |
 | `start`, `stop`, `restart`, `kill`, `rm` | One result per container                           | 04       |
-| `logs --follow`, `stats`        | A stream                                                      | 06       |
+| `logs --follow`                 | A stream, through restarts, until the container ends for good | 06       |
+| `stats [containers]`            | One reading of each running container; `--follow` for a stream | 06       |
 | `profile start`, `stop`, ...    | Result, with the steps on stderr                              | 07       |
 | `volumes`, `images`, `networks` | Items with status and what uses them                          | 10       |
 | `disk`                          | Disk use by kind                                              | 11       |
@@ -43,7 +44,7 @@ This feature builds the program, the output contract and the commands that only 
 ```
 
 - `profile` is the one asked for, and `null` for `profiles`. Wrong arguments give plain text on stderr and exit code 2, also with `--json`. A partial failure has `data` with one result per item, and `error`.
-- Streams give one such object per line.
+- Streams give one such object per line. In a followed log that is a line, or `ended` with the exit code, how long it ran and whether Docker starts it again.
 - Adding a field keeps the version. Removing or changing one raises it. The JSON types live in `cli`, apart from the engine's, so a change inside the engine cannot change the output unnoticed.
 - `logs` cuts lines over 16 KB, removes ANSI codes unless at a terminal, and says when older lines were left out.
 - `print_stdout` stays denied. All output goes through one writer, which ends quietly when the reader closes the pipe.

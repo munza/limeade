@@ -99,6 +99,7 @@ fn codes(code: ErrorCode) -> (&'static str, u8) {
         ErrorCode::StillRunning => ("still_running", 1),
         ErrorCode::StartFailed => ("start_failed", 1),
         ErrorCode::ExitedAtOnce => ("exited_at_once", 1),
+        ErrorCode::ContainerStopped => ("container_stopped", 1),
     }
 }
 
@@ -128,6 +129,7 @@ mod tests {
             (E::StillRunning, "still_running", 1),
             (E::StartFailed, "start_failed", 1),
             (E::ExitedAtOnce, "exited_at_once", 1),
+            (E::ContainerStopped, "container_stopped", 1),
         ];
         for (code, name, exit) in expected {
             assert_eq!(codes(code), (name, exit));

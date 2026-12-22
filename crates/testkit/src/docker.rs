@@ -34,6 +34,10 @@ struct Shared {
     lists: AtomicUsize,
     inspects: AtomicUsize,
     logs: Mutex<Vec<(u8, String)>>,
+    /// `None` ends the streams, as when a container stops.
+    new_logs: broadcast::Sender<Option<(u8, String)>>,
+    runs: Mutex<HashMap<String, Value>>,
+    stats_streams: AtomicUsize,
     unnamed: Mutex<Vec<String>>,
     failures: Mutex<HashMap<String, (u16, String)>>,
     changes: Mutex<Vec<String>>,
@@ -62,6 +66,9 @@ impl FakeDocker {
             lists: AtomicUsize::new(0),
             inspects: AtomicUsize::new(0),
             logs: Mutex::default(),
+            new_logs: broadcast::channel(4096).0,
+            runs: Mutex::default(),
+            stats_streams: AtomicUsize::new(0),
             unnamed: Mutex::default(),
             failures: Mutex::default(),
             changes: Mutex::default(),
@@ -102,6 +109,51 @@ impl FakeDocker {
             .iter()
             .map(|(stream, text)| (*stream, (*text).to_owned()))
             .collect();
+    }
+
+    /// Writes to the log of every container, also to those who follow it.
+    pub fn log(&self, stream: u8, text: &str) {
+        let piece = (stream, text.to_owned());
+        self.shared.logs.lock().unwrap().push(piece.clone());
+        drop(self.shared.new_logs.send(Some(piece)));
+    }
+
+    /// Ends the log streams, as Docker does when a container stops.
+    pub fn end_logs(&self) {
+        drop(self.shared.new_logs.send(None));
+    }
+
+    /// What Docker says about a container's current or last run.
+    pub fn set_run(&self, id: &str, state: Value) {
+        self.shared
+            .runs
+            .lock()
+            .unwrap()
+            .insert(id.to_owned(), state);
+    }
+
+    /// Open log streams.
+    #[must_use]
+    pub fn log_streams(&self) -> usize {
+        self.shared.new_logs.receiver_count()
+    }
+
+    /// Open streams of CPU and memory.
+    #[must_use]
+    pub fn stats_streams(&self) -> usize {
+        self.shared.stats_streams.load(SeqCst)
+    }
+
+    /// Waits until this is true, for things that happen in the program under test.
+    pub async fn until(&self, done: impl Fn(&Self) -> bool) {
+        let wait = async {
+            while !done(self) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), wait)
+            .await
+            .unwrap();
     }
 
     /// Volumes that Docker made because nobody named one.
@@ -226,7 +278,14 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
             target.split_once('?').map_or("", |(_, q)| q),
         ),
         ["volumes"] => (200, volumes(&shared)),
-        ["containers", _, "logs"] => return send_logs(stream, &shared).await,
+        ["containers", _, "logs"] => {
+            let follow = target.contains("follow=true");
+            return send_logs(stream, &shared, follow).await;
+        }
+        ["containers", _, "stats"] => {
+            let once = target.contains("stream=false");
+            return send_stats(stream, &shared, once).await;
+        }
         _ => (
             404,
             json!({ "message": format!("no such path: {path}") }).to_string(),
@@ -278,29 +337,96 @@ fn inspect(shared: &Shared, id: &str) -> (u16, String) {
             json!({ "message": format!("No such container: {id}") }).to_string(),
         );
     };
+    let state = shared
+        .runs
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| {
+            json!({
+                "Status": found["State"], "Running": found["State"] == "running", "ExitCode": 1,
+                "StartedAt": "2026-01-01T10:00:00.5Z", "FinishedAt": "0001-01-01T00:00:00Z",
+            })
+        });
     let body = json!({
         "Id": id, "RestartCount": 0, "Path": "run", "Args": ["--fast"],
         "Config": { "Env": [format!("PASSWORD={SECRET}"), "PATH=/bin"], "Tty": false },
-        "State": {
-            "Status": found["State"], "ExitCode": 1,
-            "StartedAt": "2026-01-01T10:00:00.5Z", "FinishedAt": "0001-01-01T00:00:00Z",
-        },
+        "State": state,
     });
     (200, body.to_string())
 }
 
 /// Without a terminal, each piece has a header of 8 bytes: the stream, and the length.
-async fn send_logs(mut stream: UnixStream, shared: &Shared) {
-    let mut body = Vec::new();
-    for (number, text) in shared.logs.lock().unwrap().iter() {
-        body.extend([*number, 0, 0, 0]);
-        body.extend(u32::try_from(text.len()).unwrap().to_be_bytes());
-        body.extend(text.as_bytes());
-    }
+fn frame((number, text): &(u8, String)) -> Vec<u8> {
+    let mut frame = vec![*number, 0, 0, 0];
+    frame.extend(u32::try_from(text.len()).unwrap().to_be_bytes());
+    frame.extend(text.as_bytes());
+    frame
+}
+
+async fn send_logs(mut stream: UnixStream, shared: &Shared, follow: bool) {
+    let (old, mut new) = {
+        // Together, so that no piece is missed or sent twice.
+        let logs = shared.logs.lock().unwrap();
+        let old: Vec<u8> = logs.iter().flat_map(frame).collect();
+        (old, follow.then(|| shared.new_logs.subscribe()))
+    };
     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: close\r\n\r\n";
     let mut answer = head.as_bytes().to_vec();
-    answer.extend(body);
-    drop(stream.write_all(&answer).await);
+    answer.extend(old);
+    if stream.write_all(&answer).await.is_err() {
+        return;
+    }
+    let mut unused = [0; 1];
+    while let Some(new) = &mut new {
+        tokio::select! {
+            piece = new.recv() => {
+                let Ok(Some(piece)) = piece else { return };
+                if stream.write_all(&frame(&piece)).await.is_err() {
+                    return;
+                }
+            }
+            _ = stream.read(&mut unused) => return,
+        }
+    }
+}
+
+/// Every container uses half of one of 2 cores, and 70 of 1000 bytes.
+async fn send_stats(mut stream: UnixStream, shared: &Shared, once: bool) {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n";
+    if stream.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    shared.stats_streams.fetch_add(1, SeqCst);
+    let mut unused = [0; 1];
+    for round in 1_u64.. {
+        // One clock for every request, as in Docker.
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap();
+        let time = if once {
+            u64::try_from(now.as_nanos()).unwrap()
+        } else {
+            round * 400
+        };
+        let stats = json!({
+            "cpu_stats": {
+                "cpu_usage": { "total_usage": time / 4 }, "system_cpu_usage": time, "online_cpus": 2,
+            },
+            "memory_stats": { "usage": 100, "limit": 1000, "stats": { "inactive_file": 30 } },
+        });
+        let sent = stream
+            .write_all((stats.to_string() + "\n").as_bytes())
+            .await;
+        if once || sent.is_err() {
+            break;
+        }
+        let pause = tokio::time::sleep(Duration::from_millis(20));
+        tokio::select! {
+            () = pause => {}
+            _ = stream.read(&mut unused) => break,
+        }
+    }
+    shared.stats_streams.fetch_sub(1, SeqCst);
 }
 
 async fn send_events(mut stream: UnixStream, shared: &Shared) {

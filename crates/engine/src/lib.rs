@@ -9,12 +9,14 @@ mod colima;
 mod config;
 mod docker;
 mod error;
+mod follow;
 mod group;
 mod host;
 mod logs;
 mod looping;
 mod model;
 mod query;
+mod stats;
 mod wait;
 mod watch;
 
@@ -25,6 +27,7 @@ pub use client::{Client, ContainerDetails, Secret, Variable};
 pub use colima::Profile;
 pub use config::Config;
 pub use error::{EngineError, ErrorCode};
+pub use follow::{Ended, LogUpdate};
 pub use group::{Group, Project};
 pub use host::{Host, HostEnv};
 pub use logs::{LogLine, LogRequest, LogStream, Logs};
@@ -33,6 +36,7 @@ pub use model::{
     Snapshot,
 };
 pub use query::{ContainerStatus, find_container};
+pub use stats::{Reading, Stats};
 pub use wait::Goal;
 pub use watch::Watch;
 

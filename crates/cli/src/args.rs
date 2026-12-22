@@ -53,6 +53,19 @@ pub(crate) enum Command {
         /// Only the last stretch of time, such as 30s, 10m, 2h or 1d
         #[arg(long, value_parser = duration)]
         since: Option<Duration>,
+        /// Go on until the container ends for good, through restarts
+        #[arg(long, short, conflicts_with = "since")]
+        follow: bool,
+    },
+    /// Show CPU and memory of running containers. CPU is of one core
+    Stats {
+        containers: Vec<String>,
+        /// Every running container of this Compose project
+        #[arg(long, conflicts_with = "containers")]
+        project: Option<String>,
+        /// Go on, with one line per reading
+        #[arg(long, short)]
+        follow: bool,
     },
     /// Start stopped containers
     Start(Which),
