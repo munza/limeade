@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod assets;
+pub mod columns;
 pub mod layout;
 pub mod list;
 pub mod log;

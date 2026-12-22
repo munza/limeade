@@ -17,7 +17,7 @@ use crate::{
     nav::{Filter, Place},
     theme::Tokens,
     tree::Row,
-    widgets::{Control, badge, focused, icon_button, status_mark},
+    widgets::{Control, badge, drag_line, focused, icon_button, status_mark},
 };
 
 const INDENT: Pixels = px(8.);
@@ -282,13 +282,7 @@ impl Shell {
             .w(px(8.))
             .cursor(CursorStyle::ResizeLeftRight)
             .group("edge")
-            .child(
-                div()
-                    .w(px(3.))
-                    .h_full()
-                    .mx_auto()
-                    .group_hover("edge", move |style| style.bg(tokens.focus)),
-            )
+            .child(drag_line("edge", &tokens))
             .on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge))
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<Edge>, window, cx| {

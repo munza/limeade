@@ -8,7 +8,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::nav::{Filter, Nav, Open, Tab};
+use crate::{
+    columns::Chosen,
+    nav::{Filter, Nav, Open, Tab},
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -18,6 +21,11 @@ pub struct Saved {
     pub window: Option<WindowSize>,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
+    pub details_width: Option<f32>,
+    /// The part of a container's tab that its log has.
+    pub log_part: Option<f32>,
+    /// By the name of the column.
+    pub columns: Chosen,
     pub profiles: BTreeMap<String, SavedProfile>,
 }
 
@@ -134,6 +142,9 @@ mod tests {
             }),
             sidebar_width: Some(300.0),
             sidebar_hidden: true,
+            details_width: Some(500.0),
+            log_part: Some(0.5),
+            columns: Chosen::from([("image".to_owned(), 300.0)]),
             ..Saved::default()
         };
         saved.set_profiles(&nav, &folds);

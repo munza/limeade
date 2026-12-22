@@ -18,17 +18,19 @@ use gpui_kit::{
 
 use super::{
     Shell,
-    containers::{GAP, Slice, Width, columns, name_column, panel},
+    containers::{GAP, Slice, cell, columns, name_column, panel, titles},
+    dialog::Dialog,
     keyboard::{Area, Spot},
     usage,
 };
 use crate::{
+    columns::{Column, Widths},
     layout::sized,
     list::Item,
     nav::{Filter, Place},
     theme::Tokens,
     tree::{self, Row},
-    widgets::{Control, badge, button, icon, icon_button, link, ring},
+    widgets::{badge, button, icon, icon_button, link, ring, tick_box},
 };
 
 pub(super) const KINDS: [ResourceKind; 3] = [
@@ -53,11 +55,23 @@ pub(super) struct Resources {
     folds: BTreeSet<(ResourceKind, Owner)>,
     /// The row that was clicked, or that a link led to.
     chosen: Option<String>,
+    /// Whether its details are open.
+    detailed: bool,
 }
 
 impl Resources {
     pub(super) fn leave_list(&mut self) {
         self.chosen = None;
+        self.detailed = false;
+    }
+
+    /// The one whose details are open.
+    pub(super) fn detailed(&self) -> Option<&String> {
+        self.chosen.as_ref().filter(|_| self.detailed)
+    }
+
+    pub(super) fn close_details(&mut self) {
+        self.detailed = false;
     }
 }
 
@@ -86,7 +100,7 @@ pub(super) fn count_of(count: usize, word: &str) -> String {
     format!("{count} {word}{plural}")
 }
 
-fn status_word(status: ResourceStatus) -> &'static str {
+pub(super) fn status_word(status: ResourceStatus) -> &'static str {
     match status {
         ResourceStatus::InUse => "In use",
         ResourceStatus::Unused => "Unused",
@@ -145,9 +159,10 @@ impl Shell {
         }));
     }
 
-    /// Only for the list that shows them. The engine keeps them, so asking again costs little.
+    /// Only for what shows them. The engine keeps them, so asking again costs little.
     pub(super) fn count_sizes(&mut self, cx: &mut Context<'_, Self>) {
-        let wanted = self.section() == Some(ResourceKind::Volume);
+        let cleanup = matches!(self.dialog, Some(Dialog::Cleanup(_)));
+        let wanted = cleanup || self.section() == Some(ResourceKind::Volume);
         if !wanted || self.resources.counting.is_some() || !self.is_connected() {
             return;
         }
@@ -268,7 +283,7 @@ impl Shell {
         }
     }
 
-    fn owner_label(&self, owner: &Owner) -> String {
+    pub(super) fn owner_label(&self, owner: &Owner) -> String {
         match owner {
             Owner::Shared => "Shared".into(),
             Owner::Nobody => "No project".into(),
@@ -300,6 +315,7 @@ impl Shell {
         self.resources.folds.remove(&(kind, owner.clone()));
         self.go(Place::Resources(kind, Filter::of(&owner)), cx);
         self.resources.chosen = Some(id.clone());
+        self.resources.detailed = true;
         self.clicked(Area::List, Spot::Resource(id.clone()));
         let line = |item: &Item| matches!(item, Item::Resource { id: other, .. } if *other == id);
         if let Some(index) = self.items.iter().position(line) {
@@ -374,9 +390,15 @@ impl Shell {
         kind.is_some_and(|kind| self.resources.folds.contains(&(kind, owner.clone())))
     }
 
-    pub(super) fn choose(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+    /// Open details follow the row.
+    pub(super) fn choose(&mut self, id: &str, open: bool, cx: &mut Context<'_, Self>) {
         self.resources.chosen = Some(id.to_owned());
+        self.resources.detailed |= open;
         cx.notify();
+    }
+
+    pub(super) fn show_resource_details(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        self.choose(id, true, cx);
     }
 
     /// The one that a shortcut works on: the focused row, or the clicked one.
@@ -467,8 +489,13 @@ impl Shell {
         cx.notify();
     }
 
-    fn size_text(&self, resource: &Resource) -> String {
-        let known = self.resources.sizes.get(&resource.id).copied();
+    /// By its name, once it was counted.
+    pub(super) fn volume_size(&self, id: &str) -> Option<u64> {
+        self.resources.sizes.get(id).copied()
+    }
+
+    pub(super) fn size_text(&self, resource: &Resource) -> String {
+        let known = self.volume_size(&resource.id);
         match resource.size.or(known) {
             Some(size) => usage::size(size),
             None if resource.kind != ResourceKind::Volume => String::new(),
@@ -502,8 +529,9 @@ impl Shell {
 
     pub(super) fn render_group_titles(
         &self,
+        index: usize,
         owner: &Owner,
-        width: Width,
+        widths: Widths,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
@@ -520,14 +548,7 @@ impl Shell {
         let row = match tools {
             // They take the place of the titles, so that they stay in reach.
             Some(tools) => row.child(tools.text_size(tokens.ui_size)),
-            None => row
-                .when(width != Width::Narrow, |row| {
-                    row.child(status_column().child("Status"))
-                })
-                .child(used_column(width).child("Used by"))
-                .when(kind != ResourceKind::Network, |row| {
-                    row.child(size_column().child("Size"))
-                }),
+            None => row.children(titles(index, widths, cx)),
         };
         panel(Slice::First, &tokens)
             .child(row.when(!ticked, |row| row.child(tool_column())))
@@ -640,7 +661,7 @@ impl Shell {
         &self,
         id: &str,
         slice: Slice,
-        width: Width,
+        widths: Widths,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
@@ -653,17 +674,17 @@ impl Shell {
         let here = self.cursor.is_at(&Spot::Resource(id.to_owned()));
         let hover = tokens.hover;
         let warn = resource.status.needs_name();
+        // The link says that it is in use, so one column does for both.
+        let narrow = !widths.shows(Column::Status);
         let more_names = resource.tags.len().saturating_sub(1);
         let unnamed = kind == ResourceKind::Volume && resource.id != resource.name;
         let note = match more_names {
             // The name needs the room.
-            _ if width == Width::Narrow => None,
+            _ if narrow => None,
             0 if unnamed => Some("unnamed".to_owned()),
             0 => None,
             count => Some(format!("+{}", count_of(count, "name"))),
         };
-        // The link says that it is in use, so one column does for both.
-        let narrow = width == Width::Narrow;
         let status = || {
             badge(status_word(resource.status), &tokens).when(warn, |badge| {
                 badge.bg(tokens.warn_bg).text_color(tokens.warn)
@@ -704,21 +725,21 @@ impl Shell {
                     ),
             )
             .when(!narrow, |row| {
-                row.child(status_column().flex().child(status()))
+                row.child(cell(Column::Status, widths).flex().child(status()))
             })
             .child(if narrow && resource.status != ResourceStatus::InUse {
-                used_column(width).flex().child(status())
+                cell(Column::UsedBy, widths).flex().child(status())
             } else {
-                self.render_users(resource, width, cx)
+                self.render_users(resource, widths, cx)
             })
             .when(kind != ResourceKind::Network, |row| {
-                let size = size_column().text_color(tokens.ink2);
+                let size = cell(Column::Size, widths).text_color(tokens.ink2);
                 row.child(size.child(self.size_text(resource)))
             })
             .child(self.render_remove(resource, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.clicked(Area::List, Spot::Resource(clicked.clone()));
-                this.choose(&clicked, cx);
+                this.choose(&clicked, true, cx);
             }));
         div()
             .when(slice == Slice::Last, |line| line.pb(px(GAP)))
@@ -734,34 +755,21 @@ impl Shell {
         let tokens = Tokens::of(cx);
         let (kind, id) = (resource.kind, resource.id.clone());
         let on = self.is_ticked(kind, &id);
-        let tick: Control = tick_column()
-            .id(gpui_kit::ElementId::Name(format!("tick-{id}").into()))
-            .test_support()
-            .role(Role::CheckBox)
-            .aria_label(format!("Select {}", resource.name))
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .h(sized(16.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(if on { tokens.ink } else { tokens.ink3 })
-            .when(on, |tick| {
-                let mark = icon(IconName::Check).size(sized(12.));
-                tick.bg(tokens.ink).text_color(tokens.pane).child(mark)
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
+        let state = if on { Toggled::True } else { Toggled::False };
+        let id_of = gpui_kit::ElementId::Name(format!("tick-{id}").into());
+        let tick = tick_box(id_of, format!("Select {}", resource.name), state, &tokens).on_click(
+            cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_tick(kind, &id, cx);
-            }));
+            }),
+        );
         tick.into_any_element()
     }
 
     /// A link for one container, and a list for more.
-    fn render_users(&self, resource: &Resource, width: Width, cx: &mut Context<'_, Self>) -> Div {
+    fn render_users(&self, resource: &Resource, widths: Widths, cx: &mut Context<'_, Self>) -> Div {
         let tokens = Tokens::of(cx);
-        let column = used_column(width).flex();
+        let column = cell(Column::UsedBy, widths).flex();
         let id = gpui_kit::ElementId::Name(format!("users-{}", resource.id).into());
         let text = match &resource.used_by[..] {
             [] => return column.text_color(tokens.ink3).child("–"),
@@ -782,7 +790,7 @@ impl Shell {
         )
     }
 
-    fn render_remove(&self, resource: &Resource, cx: &mut Context<'_, Self>) -> Div {
+    pub(super) fn render_remove(&self, resource: &Resource, cx: &mut Context<'_, Self>) -> Div {
         let column = tool_column();
         if resource.status == ResourceStatus::InUse {
             return column;
@@ -852,19 +860,6 @@ impl Shell {
 
 fn tick_column() -> Div {
     div().w(sized(16.)).flex_none()
-}
-
-fn status_column() -> Div {
-    div().w(sized(88.)).flex_none()
-}
-
-fn used_column(width: Width) -> Div {
-    let wide = if width == Width::Narrow { 104. } else { 190. };
-    div().w(sized(wide)).flex_none().min_w_0()
-}
-
-fn size_column() -> Div {
-    div().w(sized(60.)).flex_none().flex().justify_end()
 }
 
 fn tool_column() -> Div {

@@ -259,15 +259,15 @@ impl Shell {
         }));
     }
 
-    /// Fonts and terminals can be removed from the Mac. Reads them only when one is chosen.
+    /// Fonts and terminals can be removed from the Mac. Fonts take longer to read, so only when one
+    /// is chosen.
     pub(super) fn check_installed(&mut self, cx: &mut Context<'_, Self>) {
         let settings = Settings::of(cx);
         if settings.ui_font.is_some() || settings.mono_font.is_some() {
             self.read_fonts(cx);
         }
-        if settings.terminal.is_some() {
-            self.read_terminals(cx);
-        }
+        // Also for the list of them next to a shell.
+        self.read_terminals(cx);
     }
 
     fn read_fonts(&mut self, cx: &mut Context<'_, Self>) {

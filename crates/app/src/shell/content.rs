@@ -242,6 +242,7 @@ impl Shell {
                     .children(self.render_project_panel(cx))
                     .children(self.render_output(cx))
                     .children(self.render_review(cx))
+                    .children(self.render_top_titles(window, cx))
                     .child(if self.items.is_empty() {
                         self.render_empty(cx)
                     } else {

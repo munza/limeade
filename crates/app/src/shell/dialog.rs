@@ -11,6 +11,7 @@ use gpui_kit::{
 use super::{
     Shell,
     asking::Ask,
+    cleanup::Cleanup,
     compose::Down,
     discarding::{Discard, Users},
     menu::Menu,
@@ -29,6 +30,7 @@ pub(super) enum Dialog {
     Discard(Discard),
     Users(Users),
     Down(Down),
+    Cleanup(Cleanup),
     /// What it shows is in [`super::setup::Setup`], like the screen that covers the window.
     Tools,
     /// As above, in [`super::preferences::Preferences`].
@@ -132,6 +134,7 @@ impl Shell {
             Some(Dialog::Discard(discard)) => &discard.ring,
             Some(Dialog::Users(users)) => &users.ring,
             Some(Dialog::Down(down)) => &down.ring,
+            Some(Dialog::Cleanup(cleanup)) => &cleanup.ring,
             Some(Dialog::Tools) => self.setup_ring(),
             Some(Dialog::Settings) => self.settings_ring(),
             None if self.is_covered() => self.setup_ring(),
@@ -153,6 +156,7 @@ impl Shell {
             Dialog::Discard(discard) => self.render_discard(discard, window, cx),
             Dialog::Users(users) => self.render_users_dialog(users, window, cx),
             Dialog::Down(down) => self.render_down(down, window, cx),
+            Dialog::Cleanup(cleanup) => self.render_cleanup(cleanup, window, cx),
             Dialog::Tools => self.render_tools_dialog(window, cx),
             Dialog::Settings => self.render_preferences(window, cx),
         })
@@ -166,7 +170,26 @@ pub(super) fn frame(
     buttons: impl IntoIterator<Item = AnyElement>,
     tokens: &Tokens,
 ) -> AnyElement {
-    let title = title.into();
+    frame_of(440., title.into(), body, buttons, tokens)
+}
+
+/// The same for a list with more to read on each line.
+pub(super) fn wide_frame(
+    title: impl Into<SharedString>,
+    body: impl IntoIterator<Item = AnyElement>,
+    buttons: impl IntoIterator<Item = AnyElement>,
+    tokens: &Tokens,
+) -> AnyElement {
+    frame_of(620., title.into(), body, buttons, tokens)
+}
+
+fn frame_of(
+    width: f32,
+    title: SharedString,
+    body: impl IntoIterator<Item = AnyElement>,
+    buttons: impl IntoIterator<Item = AnyElement>,
+    tokens: &Tokens,
+) -> AnyElement {
     div()
         .id("dialog-back")
         .occlude()
@@ -183,7 +206,8 @@ pub(super) fn frame(
                 .test_support()
                 .role(Role::AlertDialog)
                 .aria_label(title.clone())
-                .w(sized(440.))
+                .w(sized(width))
+                .max_w_full()
                 .p(px(18.))
                 .flex()
                 .flex_col()

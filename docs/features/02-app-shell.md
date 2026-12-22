@@ -50,3 +50,4 @@ The `ticket` part is the display name. Without one, use the project name. If the
 - The profile shows its name and state. Its memory use comes with the stats (06).
 - `theme` in `config.toml` (`system`, `light`, `dark`) is read at start. The settings dialog (09) writes it.
 - `cargo nextest run -p colima-gui` draws the window into `target/pictures`, to look at after a change to the design.
+- The Colima page has the tab bar for itself. The other tabs are back when it closes.

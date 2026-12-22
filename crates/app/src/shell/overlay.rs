@@ -35,6 +35,8 @@ pub(super) enum Overlay {
     Shortcuts(FocusHandle),
     /// Names for one of the settings.
     Pick(Entity<CommandState>, Key),
+    /// The terminals, for a shell in this container.
+    Terminals(Entity<CommandState>, String),
 }
 
 impl Shell {
@@ -93,6 +95,16 @@ impl Shell {
         self.open_palette(|state| Overlay::Pick(state, key), window, cx);
     }
 
+    pub(super) fn choose_terminal(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let id = id.to_owned();
+        self.open_palette(|state| Overlay::Terminals(state, id), window, cx);
+    }
+
     fn searchable(&self) -> Vec<Entry> {
         let projects = self
             .order
@@ -139,6 +151,10 @@ impl Shell {
             Overlay::Pick(state, key) => (
                 key.label(),
                 Self::render_names(state, *key, &self.names(*key), cx),
+            ),
+            Overlay::Terminals(state, id) => (
+                "Open shell in",
+                self.render_terminals(state, id.clone(), cx),
             ),
         };
         Some(
@@ -251,6 +267,29 @@ impl Shell {
         finish(command, cx, move |this, index, window, cx| {
             this.overlay = None;
             this.picked(key, names.get(index.row).cloned(), window, cx);
+        })
+    }
+
+    fn render_terminals(
+        &self,
+        state: &Entity<CommandState>,
+        id: String,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let tokens = Tokens::of(cx);
+        let usual = Settings::of(cx).terminal;
+        let names = self.names(Key::Terminal);
+        let items = names.iter().map(|name| {
+            let mark = (Some(name) == usual.as_ref()).then(|| "In Settings".to_owned());
+            line(name, mark, &tokens)
+        });
+        let command = Command::new(state)
+            .bordered(false)
+            .placeholder("Open shell in")
+            .items(items);
+        finish(command, cx, move |this, index, window, cx| {
+            this.close_overlay(window, cx);
+            this.open_shell_in(&id, names.get(index.row).cloned(), cx);
         })
     }
 

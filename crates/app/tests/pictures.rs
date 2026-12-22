@@ -33,7 +33,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 42] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 48] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -312,6 +312,48 @@ fn main() {
             1200.,
             false,
             &["key:cmd-,", "Terminal font, System"],
+        ),
+        (
+            "volume-details",
+            WindowAppearance::Dark,
+            1500.,
+            false,
+            &["Volumes", "packages"],
+        ),
+        (
+            "image-details",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["Images", "server:dev"],
+        ),
+        (
+            "details-wide",
+            WindowAppearance::Dark,
+            1500.,
+            false,
+            &["shop-server-1"],
+        ),
+        (
+            "clean-up",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["Clean up", "Select all volumes", "Clean up image tools:1"],
+        ),
+        (
+            "clean-up-confirm",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["Clean up", "Select all", "Remove 8…"],
+        ),
+        (
+            "terminals",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["shop-server-1", "Open shell in…"],
         ),
         (
             "large",

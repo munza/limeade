@@ -11,7 +11,7 @@ use engine::{
 };
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollHandle, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role,
     base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
 };
 
@@ -722,11 +722,19 @@ impl Shell {
 
     /// In the terminal program that the user chose.
     pub(super) fn open_shell(&self, id: &str, cx: &mut Context<'_, Self>) {
+        self.open_shell_in(id, Settings::of(cx).terminal, cx);
+    }
+
+    pub(super) fn open_shell_in(
+        &self,
+        id: &str,
+        terminal: Option<SharedString>,
+        cx: &mut Context<'_, Self>,
+    ) {
         let container = self.container(id);
         let Some(container) = container.filter(|one| self.can_open_shell(one)) else {
             return;
         };
-        let terminal = Settings::of(cx).terminal;
         let answer = self.source.backend.open_shell(
             &self.snapshot.profile,
             Target::from(container),

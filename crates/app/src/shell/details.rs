@@ -1,8 +1,9 @@
 use engine::{Container, ContainerDetails, ContainerStatus, EngineError, Mount, ResourceKind};
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role,
-    base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext, Context, CursorStyle, Div, DragMoveEvent, Empty, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, accesskit::Role, base::TestSupportExt,
+    component::IconName, div, prelude::FluentBuilder, px,
 };
 
 use super::{Shell, keyboard::Spot};
@@ -13,7 +14,7 @@ use crate::{
     nav::{Filter, Place},
     theme::Tokens,
     when,
-    widgets::{Control, icon_button, link, status_word, tight_ring},
+    widgets::{Control, drag_line, icon_button, link, status_word, tight_ring},
 };
 
 /// The container whose details are at the right of the list.
@@ -21,6 +22,15 @@ use crate::{
 pub(super) struct Selected {
     pub(super) id: String,
     pub(super) title: String,
+}
+
+/// What is dragged when the edge of the details is.
+struct Edge;
+
+impl Render for Edge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 /// What was read for the container in view. Dropped as soon as another one is shown, because it
@@ -44,7 +54,13 @@ impl Shell {
 
     pub(super) fn close_details(&mut self, cx: &mut Context<'_, Self>) {
         self.selected = None;
+        self.resources.close_details();
         self.refresh(cx);
+    }
+
+    /// Whether there are details beside the list, or over it.
+    pub(super) fn has_details(&self) -> bool {
+        self.selected.is_some() || self.detailed_resource().is_some()
     }
 
     /// The names of a container's variables, once they are read.
@@ -108,89 +124,148 @@ impl Shell {
         window: &Window,
         cx: &mut Context<'_, Self>,
     ) -> Option<AnyElement> {
+        if let Some(resource) = self.detailed_resource() {
+            return Some(self.render_resource_details(resource, window, cx));
+        }
         let tokens = Tokens::of(cx);
         let selected = self.selected.as_ref()?;
         let container = self.container(&selected.id)?;
-        let over = !self.details_fit(window);
         let id = container.id.clone();
         Some(
-            div()
-                .id("details")
-                .test_support()
-                .role(Role::Complementary)
-                .aria_label(format!("Details of {}", container.name))
-                .occlude()
-                .w(px(layout::DETAILS))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .rounded(px(9.))
-                .border_1()
-                .border_color(tokens.line)
-                .bg(tokens.pane)
-                .when(over, |pane| {
-                    pane.absolute().top_0().bottom(px(8.)).right_0().shadow_lg()
-                })
-                .when(!over, |pane| pane.mb(px(8.)))
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .pl(px(12.))
-                        .pr(px(6.))
-                        .pt(px(8.))
-                        .child(self.mark(container, &tokens))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.name(container)),
+            self.side(
+                (container.name.clone(), self.name(container)),
+                self.mark(container, &tokens),
+                None,
+                window,
+                cx,
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .py(px(4.))
+                    .gap(px(14.))
+                    .child(
+                        tight_ring(
+                            link("open-tab", "Open logs", cx),
+                            self.cursor.is_at(&Spot::OpenTab),
+                            &tokens,
                         )
-                        .child(
-                            icon_button(
-                                "close-details",
-                                IconName::Close,
-                                labelled("Close details", &Dismiss),
-                                true,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.close_details(cx))),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .pl(px(12.))
-                        .pr(px(6.))
-                        .py(px(4.))
-                        .gap(px(14.))
-                        .child(
-                            tight_ring(
-                                link("open-tab", "Open logs", cx),
-                                self.cursor.is_at(&Spot::OpenTab),
-                                &tokens,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if let Some(container) = this.container(&id).cloned() {
-                                        this.open(&container, cx);
-                                    }
-                                },
-                            )),
-                        )
-                        .children(self.render_shell_link(container, cx))
-                        .child(div().flex_1())
-                        .child(self.row_tools(container, cx)),
-                )
-                .child(self.render_fields(container, cx))
-                .into_any_element(),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(container) = this.container(&id).cloned() {
+                                this.open(&container, cx);
+                            }
+                        })),
+                    )
+                    .children(self.render_shell_link(container, cx))
+                    .child(div().flex_1())
+                    .child(self.row_tools(container, cx)),
+            )
+            .child(self.render_fields(container, cx))
+            .into_any_element(),
         )
+    }
+
+    /// The panel at the right, with the title on top. `names` are the full one and the one to show.
+    pub(super) fn side(
+        &self,
+        names: (String, String),
+        mark: AnyElement,
+        tools: Option<AnyElement>,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Control {
+        let tokens = Tokens::of(cx);
+        let over = !layout::details_fit(self.main_width(window));
+        let (full, name) = names;
+        div()
+            .id("details")
+            .test_support()
+            .role(Role::Complementary)
+            .aria_label(format!("Details of {full}"))
+            .occlude()
+            .w(px(self.details_width(window)))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .rounded(px(9.))
+            .border_1()
+            .border_color(tokens.line)
+            .bg(tokens.pane)
+            .map(|pane| {
+                if over {
+                    pane.absolute().top_0().bottom(px(8.)).right_0().shadow_lg()
+                } else {
+                    pane.relative().mb(px(8.))
+                }
+            })
+            .child(Self::render_details_edge(cx))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .pl(px(12.))
+                    .pr(px(6.))
+                    .pt(px(8.))
+                    .child(mark)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .children(tools)
+                    .child(
+                        icon_button(
+                            "close-details",
+                            IconName::Close,
+                            labelled("Close details", &Dismiss),
+                            true,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.close_details(cx))),
+                    ),
+            )
+    }
+
+    /// Of the space between the panels, so that it is easy to grab.
+    fn render_details_edge(cx: &mut Context<'_, Self>) -> AnyElement {
+        div()
+            .id("details-edge")
+            .test_support()
+            .aria_label("Details width")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-9.))
+            .w(px(10.))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .group("details-edge")
+            .child(drag_line("details-edge", &Tokens::of(cx)))
+            .on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<Edge>, window, cx| {
+                    let right = window.viewport_size().width - px(layout::GAP);
+                    let wanted = f32::from(right - event.event.position.x);
+                    let width = layout::details_width(Some(wanted), this.main_width(window));
+                    this.saved.details_width = Some(width);
+                    this.moved(cx);
+                }),
+            )
+            .on_click(cx.listener(|this, event: &gpui_kit::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    this.saved.details_width = None;
+                    this.moved(cx);
+                }
+            }))
+            .into_any_element()
     }
 
     /// There is none for a container that does not run.
@@ -198,16 +273,33 @@ impl Shell {
         &self,
         container: &Container,
         cx: &mut Context<'_, Self>,
-    ) -> Option<Control> {
+    ) -> Option<Div> {
         let tokens = Tokens::of(cx);
-        let id = container.id.clone();
+        let (id, of) = (container.id.clone(), container.id.clone());
         self.can_open_shell(container).then(|| {
-            tight_ring(
+            let open = tight_ring(
                 link("open-shell", "Open shell", cx),
                 self.cursor.is_at(&Spot::OpenShell),
                 &tokens,
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.open_shell(&id, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_shell(&id, cx)));
+            let choose = icon_button(
+                "choose-terminal",
+                IconName::ChevronDown,
+                "Open shell in…",
+                true,
+                cx,
+            )
+            .size(px(20.))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.choose_terminal(&of, window, cx);
+            }));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(3.))
+                .child(open)
+                .child(choose)
         })
     }
 
@@ -285,11 +377,12 @@ impl Shell {
                 .iter()
                 .filter(|mount| keep(mount))
                 .map(|mount| match &mount.name {
+                    // On one line, unless the names are too long for that.
                     Some(name) => div()
                         .flex()
-                        .flex_col()
-                        .items_start()
-                        .child(self.render_use(ResourceKind::Volume, name, name, cx))
+                        .flex_wrap()
+                        .gap_x(px(8.))
+                        .child(self.render_use(ResourceKind::Volume, name, &volume_name(name), cx))
                         .child(mono(format!("→ {}", mount.destination)).text_color(tokens.ink3)),
                     None => mono(format!("{} → {}", from(mount), mount.destination)),
                 })
@@ -428,9 +521,14 @@ impl Shell {
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .flex()
+                                .flex_wrap()
+                                .gap_x(px(12.))
                                 .child(div().text_color(tokens.ink3).child(variable.name.clone()))
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .max_w_full()
                                         .font_family(tokens.mono_font.clone())
                                         .text_size(tokens.mono_size)
                                         .child(text),
@@ -453,7 +551,7 @@ impl Shell {
     }
 }
 
-fn field(label: &'static str, tokens: &Tokens) -> Div {
+pub(super) fn field(label: &'static str, tokens: &Tokens) -> Div {
     div().flex().gap(px(10.)).child(
         div()
             .w(sized(76.))
@@ -463,8 +561,16 @@ fn field(label: &'static str, tokens: &Tokens) -> Div {
     )
 }
 
-fn value() -> Div {
+pub(super) fn value() -> Div {
     div().flex_1().min_w_0()
+}
+
+/// The start of the long number that Docker names an unnamed volume with.
+fn volume_name(name: &str) -> String {
+    let is_number = name.len() == 64 && name.chars().all(|c| c.is_ascii_hexdigit());
+    name.chars()
+        .take(if is_number { 12 } else { usize::MAX })
+        .collect()
 }
 
 /// The status in words, with how long it has been so.

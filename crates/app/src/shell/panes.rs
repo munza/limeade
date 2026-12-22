@@ -13,10 +13,12 @@ use crate::{
     actions::{ShowPanes, labelled},
     layout::sized,
     theme::Tokens,
-    widgets::{Control, button, icon, icon_button},
+    widgets::{Control, button, drag_line, icon, icon_button},
 };
 
 const STATS_HEIGHT: f32 = 240.;
+/// The part of the width that the log has.
+const LOGS: f32 = 0.6;
 const LOGS_MIN: f32 = 0.3;
 const LOGS_MAX: f32 = 0.8;
 
@@ -28,13 +30,11 @@ pub(super) enum Pane {
 }
 
 /// What a tab shows. Kept until it closes.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Panes {
     open: [bool; 3],
     /// This one fills the tab.
     full: Option<Pane>,
-    /// The part of the width that the log has.
-    split: f32,
 }
 
 impl Default for Panes {
@@ -42,7 +42,6 @@ impl Default for Panes {
         Self {
             open: [true; 3],
             full: None,
-            split: 0.64,
         }
     }
 }
@@ -156,7 +155,8 @@ impl Shell {
                 .into_any_element();
         }
         let both = logs.is_some() && (stats.is_some() || details.is_some());
-        let split = panes.split;
+        let split = self.saved.log_part.filter(|part| part.is_finite());
+        let split = split.unwrap_or(LOGS).clamp(LOGS_MIN, LOGS_MAX);
         let low = details.is_some();
         let right = (stats.is_some() || details.is_some()).then(|| {
             div()
@@ -196,18 +196,23 @@ impl Shell {
                         .flex_none()
                         .w(px(8.))
                         .cursor(CursorStyle::ResizeLeftRight)
-                        .on_drag(Divider, |_, _, _, cx| cx.new(|_| Divider)),
+                        .group("divider")
+                        .child(drag_line("divider", &tokens))
+                        .on_drag(Divider, |_, _, _, cx| cx.new(|_| Divider))
+                        .on_click(cx.listener(|this, event: &gpui_kit::ClickEvent, _, cx| {
+                            if event.click_count() == 2 {
+                                this.saved.log_part = None;
+                                this.moved(cx);
+                            }
+                        })),
                 )
             })
             .children(right)
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Divider>, _, cx| {
-                    let part =
-                        (event.event.position.x - event.bounds.left()) / event.bounds.size.width;
-                    let split = part.clamp(LOGS_MIN, LOGS_MAX);
-                    this.change_panes(&id, |panes| panes.split = split, cx);
-                }),
-            )
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Divider>, _, cx| {
+                let part = (event.event.position.x - event.bounds.left()) / event.bounds.size.width;
+                this.saved.log_part = Some(part.clamp(LOGS_MIN, LOGS_MAX));
+                this.moved(cx);
+            }))
             .into_any_element()
     }
 

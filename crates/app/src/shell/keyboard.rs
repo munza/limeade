@@ -36,6 +36,8 @@ pub(super) enum Spot {
     ToProject,
     /// From a container to what it uses.
     Uses(ResourceKind, String),
+    /// And back, from what is used to a container.
+    User(String),
     Variable(String),
 }
 
@@ -113,6 +115,9 @@ impl Shell {
     }
 
     fn detail_spots(&self) -> Vec<Spot> {
+        if let Some(resource) = self.detailed_resource() {
+            return Self::resource_spots(resource);
+        }
         let tab = self.nav.active_tab().map(|tab| &tab.id);
         let id = tab.or(self.selected.as_ref().map(|selected| &selected.id));
         let Some(container) = id.and_then(|id| self.container(id)) else {
@@ -165,7 +170,7 @@ impl Shell {
         self.cursor.area = match self.cursor.area {
             Area::List if tab.is_some_and(|tab| !tab.shows(Pane::Logs)) => Area::Details,
             Area::Details if tab.is_some_and(|tab| !tab.shows(Pane::Details)) => Area::List,
-            Area::Details if tab.is_none() && self.selected.is_none() => Area::List,
+            Area::Details if tab.is_none() && !self.has_details() => Area::List,
             Area::Sidebar if self.saved.sidebar_hidden => Area::List,
             area => area,
         };
@@ -212,7 +217,7 @@ impl Shell {
             }
         }
         if let Spot::Resource(id) = &spot {
-            self.choose(id, cx);
+            self.choose(id, false, cx);
         }
         // Open details follow the list.
         if let Spot::Container(id) = &spot
@@ -300,11 +305,15 @@ impl Shell {
             Spot::Projects(filter) => self.go(self.list_place(filter), cx),
             Spot::Group(owner) => self.toggle_group(&owner, cx),
             Spot::Resource(id) => {
-                if let Some(kind) = self.section() {
+                // As for a container: first its details, and then what it leads to.
+                if self.resources.detailed() != Some(&id) {
+                    self.show_resource_details(&id, cx);
+                } else if let Some(kind) = self.section() {
                     self.show_users(kind, &id, window, cx);
                 }
             }
             Spot::Uses(kind, key) => self.show_resource(kind, &key, cx),
+            Spot::User(id) => self.show_container(&id, cx),
             Spot::Header(name) => self.toggle_list_fold(&name, cx),
             Spot::Container(id) => {
                 let Some(container) = self.container(&id).cloned() else {
@@ -321,6 +330,11 @@ impl Shell {
                 }
             }
             Spot::Variable(name) => self.reveal_variable(&name, cx),
+            Spot::ToProject if self.section().is_some() => {
+                if let Some(resource) = self.detailed_resource().cloned() {
+                    self.go_to_owner(&resource, cx);
+                }
+            }
             Spot::OpenTab | Spot::OpenShell | Spot::ForceStop | Spot::Port(_) | Spot::ToProject => {
                 let Some(container) = self.current().cloned() else {
                     return;

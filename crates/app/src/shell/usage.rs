@@ -323,10 +323,6 @@ pub(super) fn size(bytes: u64) -> String {
     format!("{}.{} GB", tenths / 10, tenths % 10)
 }
 
-/// Columns of the list.
-pub(super) const CPU: f32 = 52.;
-pub(super) const MEMORY: f32 = 60.;
-
 #[cfg(test)]
 mod tests {
     use super::*;

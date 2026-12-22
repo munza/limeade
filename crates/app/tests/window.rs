@@ -804,6 +804,98 @@ mod window {
         assert!(!app.shows("Details of shop-db-1"), "it is not in this list");
     }
 
+    /// Drags what has this ID by so much, and says how wide `of` is after that.
+    fn drag(app: &mut Opened<'_>, id: &str, by: f32) {
+        let id = gpui_kit::ElementId::Name(id.to_owned().into());
+        app.act(|window, cx| {
+            let from = window.find(id).bounds().center();
+            window.drag(from, point(from.x + px(by), from.y), cx);
+        });
+    }
+
+    fn left(app: &mut Opened<'_>, id: &str) -> f32 {
+        let id = gpui_kit::ElementId::Name(id.to_owned().into());
+        app.act(|window, _| f32::from(window.find(id).bounds().origin.x))
+    }
+
+    #[gpui_kit::test]
+    fn the_details_resize_and_keep_their_width(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.toml");
+        let mut app = Opened::new(Saved::default(), Some(path.clone()), cx);
+        app.click("shop-server-1");
+        let first = left(&mut app, "details");
+        drag(&mut app, "details-edge", 20.);
+        assert!((left(&mut app, "details") - first - 20.).abs() < 6.);
+        drag(&mut app, "details-edge", -900.);
+        let widest = left(&mut app, "details");
+        assert!(widest > 236. + 400., "the list keeps its room: {widest}");
+        app.press("cmd-2");
+        app.click("shop_pgdata");
+        assert!((left(&mut app, "details") - widest).abs() < 1.);
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        app.cx.run_until_parked();
+        assert!(Saved::load(&path).details_width.is_some());
+        app.act(|window, cx| window.double_click("details-edge", cx));
+        assert!((left(&mut app, "details") - first).abs() < 1.);
+    }
+
+    #[gpui_kit::test]
+    fn columns_resize_in_both_lists(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        let index = 0;
+        let port = format!("edge-{index}-port");
+        let first = left(&mut app, &port);
+        drag(&mut app, &port, -30.);
+        assert!((left(&mut app, &port) - first + 30.).abs() < 6.);
+        let id = gpui_kit::ElementId::Name(port.clone().into());
+        app.act(|window, cx| window.double_click(id, cx));
+        assert!((left(&mut app, &port) - first).abs() < 1.);
+        app.click("Volumes");
+        let used = format!("edge-{index}-used_by");
+        let first = left(&mut app, &used);
+        drag(&mut app, &used, -25.);
+        assert!((left(&mut app, &used) - first + 25.).abs() < 6.);
+    }
+
+    #[gpui_kit::test]
+    fn the_colima_page_has_the_tab_bar_for_itself(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        assert!(app.shows("Close tab (⌘W)"));
+        app.press("cmd-k");
+        app.write("Settings for default");
+        app.press("enter");
+        assert_eq!(app.here(), Place::Colima);
+        let tabs = app.act(|window, _| window.find_all_by_label("shop / server").len());
+        assert_eq!(tabs, 0);
+        app.press("cmd-w");
+        assert_eq!(app.here(), Place::List(Filter::All));
+        assert!(app.shows("shop / server"), "its tab is back");
+    }
+
+    #[gpui_kit::test]
+    fn a_shell_opens_in_the_terminal_that_was_picked(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-server-1");
+        app.click("Open shell in…");
+        app.write("Ghostty");
+        app.press("enter");
+        assert_eq!(
+            asked(&app),
+            ["shell default shop-server-1 Some(\"Ghostty\")"]
+        );
+        app.press("cmd-k");
+        app.write("Open shell in Terminal");
+        app.press("enter");
+        assert_eq!(
+            asked(&app).last().map(String::as_str),
+            Some("shell default shop-server-1 Some(\"Terminal\")")
+        );
+    }
+
     #[gpui_kit::test]
     fn a_double_click_opens_the_tab(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
@@ -1520,6 +1612,93 @@ mod window {
     }
 
     #[gpui_kit::test]
+    fn a_row_shows_its_details_in_every_section(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Volumes");
+        app.click("shop_pgdata");
+        assert!(app.shows("Details of shop_pgdata"));
+        assert_eq!(app.here(), volumes(Filter::All), "details are not a step");
+        // They follow the keys, and close.
+        app.press("up");
+        assert!(!app.shows("Details of shop_pgdata"));
+        app.press("down");
+        assert!(app.shows("Details of shop_pgdata"));
+        app.press("escape");
+        assert!(!app.shows("Details of shop_pgdata"));
+        app.press("enter");
+        assert!(app.shows("Details of shop_pgdata"));
+        app.click("Images");
+        assert!(!app.shows("Details of shop_pgdata"));
+        app.click("server:dev");
+        app.click("fix_101 / server");
+        assert!(app.shows("Details of shop-wt-fix_101_0123abcd-server-1"));
+        // It keeps the project, and a second time shows all.
+        app.press("cmd-4");
+        app.press("cmd-4");
+        app.click("left_default");
+        assert!(app.shows("Details of left_default"));
+    }
+
+    #[gpui_kit::test]
+    fn cleanup_removes_only_what_was_ticked(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Clean up");
+        for safe in ["shop / admin", "tools:1", "left_default", "shop-venv"] {
+            let kind = match safe {
+                "tools:1" => "image",
+                "left_default" => "network",
+                "shop-venv" => "volume",
+                _ => "container",
+            };
+            assert!(app.shows(&format!("Clean up {kind} {safe}")), "{safe}");
+        }
+        for never in [
+            "container shop / db",
+            "volume old_postgres",
+            "volume shop_pgdata",
+        ] {
+            assert!(!app.shows(&format!("Clean up {never}")), "{never}");
+        }
+        app.press("enter");
+        assert!(!app.shows("Select all"), "Cancel has the focus");
+        app.click("Clean up");
+        app.click("Remove…");
+        assert!(app.shows("Remove…"), "nothing is ticked");
+        app.click("Select all");
+        app.click("Clear all");
+        app.click("Select all volumes");
+        app.click("Clean up volume shop-venv");
+        app.click("Clean up container shop / admin");
+        app.click("Remove 3…");
+        assert!(app.shows("Remove 3"));
+        assert!(asked(&app).is_empty());
+        app.click("Remove 3");
+        assert_eq!(
+            asked(&app),
+            [
+                "discard fix_101-venv shop_node_modules None",
+                "remove id-shop-admin-1 ",
+            ]
+        );
+        assert!(!app.shows("Remove 3") && !app.shows("Select all"));
+    }
+
+    #[gpui_kit::test]
+    fn cleanup_asks_again_when_something_changed(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Clean up");
+        app.click("Clean up image tools:1");
+        app.click("Remove 1…");
+        app.fake.token.replace("new".into());
+        app.click("Remove 1");
+        assert!(app.shows("Remove 1"), "it asks again");
+        app.press("enter");
+        assert!(!app.shows("Remove 1"), "the focus was on Cancel");
+        assert_eq!(asked(&app).len(), 1);
+        assert_eq!(app.fake.resources.borrow()[&ResourceKind::Image].len(), 2);
+    }
+
+    #[gpui_kit::test]
     fn a_volume_with_data_needs_its_name(cx: &mut TestAppContext) {
         let mut app = Opened::new(Saved::default(), None, cx);
         app.click("Volumes");
@@ -1558,6 +1737,9 @@ mod window {
         app.click("server:dev");
         let images = Place::Resources(ResourceKind::Image, Filter::Shared);
         assert_eq!(app.here(), images);
+        // Its details have links to them too.
+        assert!(app.shows("Details of server:dev"));
+        app.press("escape");
         app.click("server:dev is used by 2 containers");
         assert!(app.shows("Used by 2 containers"));
         app.click("fix_101 / server");

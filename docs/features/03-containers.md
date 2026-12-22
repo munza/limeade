@@ -34,3 +34,6 @@
 - One environment value is visible at a time. Showing another hides the first. In the engine they are a `Secret`, which prints as `Secret(hidden)`.
 - `colimactl projects` also reports `looping` and `unhealthy` counts.
 - Folds in the list are not saved.
+- The details are wider in a wide window (320 to 520 px). Their left edge can be dragged, and a double click resets it. The width is saved, and the list keeps 420 px.
+- The edges of the column titles can be dragged too, in the lists of containers, volumes, images and networks. What one column gains its neighbour loses. A double click resets the list. **Image** and **Used by** grow by themselves when there is space, until an edge was dragged.
+- The first click of a double click opens the details, which can end up under the pointer. The second click opens the tab all the same.

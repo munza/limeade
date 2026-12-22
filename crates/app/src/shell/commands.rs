@@ -3,7 +3,7 @@
 use engine::{
     Action as Act, Container, Owner, ProfileState, Project, ResourceKind, ResourceStatus, Sizes,
 };
-use gpui_kit::{Action, ClipboardItem, Context, Window};
+use gpui_kit::{Action, ClipboardItem, Context, SharedString, Window};
 
 use super::{Shell, asking::Wanted, keyboard::Spot};
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
     },
     layout,
     nav::{Filter, Place},
+    settings::Key,
     tree,
 };
 
@@ -29,6 +30,7 @@ pub(super) enum Run {
     Port(u16),
     Project(Option<String>),
     Shell(String),
+    ShellIn(String, SharedString),
     Up(String),
     Down(String),
     Forget(String),
@@ -36,6 +38,7 @@ pub(super) enum Run {
     TickAll(ResourceKind, Owner, bool),
     Discard(ResourceKind, Vec<String>),
     Users(ResourceKind, String),
+    ResourceDetails(String),
     Review(ResourceKind),
     AllResources(ResourceKind),
     Retry,
@@ -47,6 +50,7 @@ pub(super) enum Run {
     Colima,
     Disk,
     CloseNotice,
+    CleanUp,
     Window(fn() -> Box<dyn Action>),
 }
 
@@ -171,6 +175,11 @@ impl Shell {
         }
         if self.can_open_shell(container) {
             entries.push(entry("Open shell", Run::Shell(id())).key(|| Box::new(OpenShell)));
+            let terminals = self.names(Key::Terminal).into_iter();
+            entries.extend(
+                terminals
+                    .map(|name| entry(format!("Open shell in {name}"), Run::ShellIn(id(), name))),
+            );
         }
         for (index, port) in layout::open_ports(&container.ports).into_iter().enumerate() {
             let open = entry(format!("Open localhost:{port}"), Run::Port(port));
@@ -213,6 +222,9 @@ impl Shell {
                 } else {
                     remove
                 });
+            }
+            if self.resources.detailed() != Some(&one.id) {
+                entries.push(entry("Show details", Run::ResourceDetails(id())));
             }
             if !one.used_by.is_empty() {
                 entries.push(entry("Show what uses it", Run::Users(kind, id())));
@@ -298,6 +310,9 @@ impl Shell {
         }
         if self.is_connected() || self.is_stopped() {
             entries.push(entry(format!("Disk use of {here}"), Run::Disk));
+        }
+        if self.is_connected() {
+            entries.push(entry("Clean up…", Run::CleanUp));
         }
         let others = self.profile_names().into_iter().filter(|name| name != here);
         entries.extend(others.map(|name| entry(format!("Switch to {name}"), Run::Switch(name))));
@@ -401,6 +416,8 @@ impl Shell {
             Run::Port(port) => cx.open_url(&layout::url(port)),
             Run::Project(name) => self.go(Place::List(Filter::project(name.as_deref())), cx),
             Run::Shell(id) => self.open_shell(&id, cx),
+            Run::ShellIn(id, terminal) => self.open_shell_in(&id, Some(terminal), cx),
+            Run::CleanUp => self.ask_cleanup(window, cx),
             Run::Up(project) => self.compose_up(&project, cx),
             Run::Down(project) => self.ask_down(&project, window, cx),
             Run::Forget(project) => self.forget_project(&project, cx),
@@ -410,6 +427,7 @@ impl Shell {
             Run::AllResources(kind) => self.go(Place::Resources(kind, Filter::All), cx),
             Run::Disk => self.show_disk(cx),
             Run::Discard(kind, ids) => self.ask_discard(kind, ids, window, cx),
+            Run::ResourceDetails(id) => self.show_resource_details(&id, cx),
             Run::Users(kind, id) => self.show_users(kind, &id, window, cx),
             Run::StartProfile => {
                 let profile = self.nav.profile().to_owned();

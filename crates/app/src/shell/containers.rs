@@ -1,6 +1,7 @@
-use engine::{Container, ContainerState, Loop, Project};
+use engine::{Container, ContainerState, Loop, Project, ResourceKind};
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, AppContext, Context, CursorStyle, Div, DragMoveEvent, Empty, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window,
     accesskit::Role,
     base::TestSupportExt,
@@ -15,20 +16,49 @@ use super::{
     acting::failure_word,
     keyboard::{Area, Spot},
     resources::section_name,
-    usage,
 };
 use crate::{
+    columns::{Column, Widths},
     layout::{self, sized},
     list::Item,
     nav::Filter,
     theme::Tokens,
     tree, when,
-    widgets::{badge, busy_mark, icon, link, ring, status_mark, status_word},
+    widgets::{badge, busy_mark, drag_line, icon, link, ring, status_mark, status_word},
 };
 
 /// Space between two panels. Part of a line, because the list ignores a line's margin.
 pub(super) const GAP: f32 = 8.;
 const ROW: f32 = 42.;
+/// Between two columns.
+const COLUMN_GAP: f32 = 14.;
+/// The borders and the space at both ends of a row.
+const AROUND: f32 = 30.;
+
+const ALL: &[Column] = &[
+    Column::Image,
+    Column::Port,
+    Column::Cpu,
+    Column::Memory,
+    Column::Since,
+];
+const OF_RESOURCES: &[Column] = &[Column::Status, Column::UsedBy, Column::Size];
+
+/// What is dragged when the edge of a column is.
+struct ColumnEdge;
+
+impl Render for ColumnEdge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+/// How it was when the drag began.
+pub(super) struct Resizing {
+    column: Column,
+    x: f32,
+    widths: Widths,
+}
 
 impl Shell {
     pub(super) fn render_list(&self, cx: &mut Context<'_, Self>) -> AnyElement {
@@ -42,6 +72,11 @@ impl Shell {
             .when(self.is_lost(), |list| list.opacity(0.6))
             .child(list(self.list.clone(), cx.processor(Self::render_item)).size_full())
             .vertical_scrollbar(&self.list)
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ColumnEdge>, _, cx| {
+                    this.drag_column(event, cx);
+                }),
+            )
             .into_any_element()
     }
 
@@ -61,35 +96,98 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let width = Width::of(
-            self.content_width(window) * layout::TEXT / f32::from(Tokens::of(cx).ui_size),
-        );
+        let widths = self.widths(window, cx);
         match self.items.get(index) {
-            Some(Item::Titles) => Self::render_titles(width, &Tokens::of(cx)),
+            Some(Item::Titles) => Self::render_titles(index, widths, cx),
             Some(Item::Header { project, open }) => {
                 match self.projects.iter().find(|found| found.name == *project) {
-                    Some(project) => self.render_header(index, project, *open, width, cx),
+                    Some(project) => self.render_header(index, project, *open, widths, cx),
                     None => div().into_any_element(),
                 }
             }
             Some(Item::Container { id, last }) => match self.container(id) {
                 Some(container) => {
                     let slice = if *last { Slice::Last } else { Slice::Middle };
-                    self.render_row(container, slice, width, cx)
+                    self.render_row(container, slice, widths, cx)
                 }
                 None => div().into_any_element(),
             },
-            Some(Item::GroupTitles(owner)) => self.render_group_titles(owner, width, cx),
+            Some(Item::GroupTitles(owner)) => self.render_group_titles(index, owner, widths, cx),
             Some(Item::Group { owner, open }) => self.render_group(index, owner, *open, cx),
             Some(Item::Resource { id, last }) => {
                 let slice = if *last { Slice::Last } else { Slice::Middle };
-                self.render_resource(id, slice, width, cx)
+                self.render_resource(id, slice, widths, cx)
             }
             None => div().into_any_element(),
         }
     }
 
-    fn render_titles(width: Width, tokens: &Tokens) -> AnyElement {
+    /// The columns that the list has now, and how wide they are.
+    fn widths(&self, window: &Window, cx: &Context<'_, Self>) -> Widths {
+        // The text can be larger, and the space around it stays the same.
+        let scale = layout::TEXT / f32::from(Tokens::of(cx).ui_size);
+        let content = self.content_width(window);
+        let wide = content * scale;
+        let (shown, tools): (&'static [Column], f32) = match self.section() {
+            None if wide >= layout::SHOW_IMAGE => (ALL, 84.),
+            None if wide >= layout::SHOW_USAGE => (&ALL[1..], 84.),
+            None => (&[Column::Port, Column::Since], 84.),
+            Some(kind) => {
+                let first = usize::from(wide < layout::SHOW_USAGE);
+                let last = if kind == ResourceKind::Network { 2 } else { 3 };
+                (&OF_RESOURCES[first..last], 16. + 26.)
+            }
+        };
+        // The mark, the name and the buttons are there too.
+        let gaps = COLUMN_GAP * f32::from(u8::try_from(shown.len() + 2).unwrap_or(u8::MAX));
+        let mark = if self.section().is_none() { 9. } else { 0. };
+        let room = (content - AROUND - gaps - mark) * scale - tools;
+        Widths::fit(shown, &self.saved.columns, room)
+    }
+
+    /// Above a list of several projects, whose panels start with the project and not with titles.
+    pub(super) fn render_top_titles(
+        &self,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        let grouped = matches!(
+            self.items.first(),
+            Some(Item::Header { .. } | Item::Group { .. })
+        );
+        if !grouped {
+            return None;
+        }
+        let tokens = Tokens::of(cx);
+        let widths = self.widths(window, cx);
+        let (mark, tools) = match self.section() {
+            None => (div().w(px(9.)), sized(84.)),
+            Some(_) => (div().w(sized(16.)), sized(26.)),
+        };
+        let row = columns()
+            .h(sized(24.))
+            .text_size(tokens.label_size())
+            .text_color(tokens.ink3)
+            .child(mark.flex_none())
+            .child(name_column().child("Name"))
+            .children(titles(0, widths, cx))
+            .child(div().w(tools).flex_none());
+        // The panels have a border and a space of their own.
+        Some(div().flex_none().px(px(5.)).child(row))
+    }
+
+    fn drag_column(&mut self, event: &DragMoveEvent<ColumnEdge>, cx: &mut Context<'_, Self>) {
+        let Some(from) = &self.resizing else {
+            return;
+        };
+        let by = f32::from(event.event.position.x) - from.x;
+        let by = by * layout::TEXT / f32::from(Tokens::of(cx).ui_size);
+        from.widths.drag(from.column, by, &mut self.saved.columns);
+        self.moved(cx);
+    }
+
+    fn render_titles(index: usize, widths: Widths, cx: &mut Context<'_, Self>) -> AnyElement {
+        let tokens = &Tokens::of(cx);
         panel(Slice::First, tokens)
             .child(
                 columns()
@@ -97,14 +195,7 @@ impl Shell {
                     .text_color(tokens.ink3)
                     .child(div().w(px(9.)).flex_none())
                     .child(name_column().child("Name"))
-                    .when(width == Width::Full, |row| {
-                        row.child(image_column().child("Image"))
-                    })
-                    .child(port_column().child("Port"))
-                    .when(width != Width::Narrow, |row| {
-                        row.children(usage_columns(Some(("CPU".into(), "Memory".into()))))
-                    })
-                    .child(since_column().child("Since"))
+                    .children(titles(index, widths, cx))
                     .child(div().w(sized(84.)).flex_none()),
             )
             .into_any_element()
@@ -115,7 +206,7 @@ impl Shell {
         index: usize,
         project: &Project,
         open: bool,
-        width: Width,
+        widths: Widths,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
@@ -164,9 +255,9 @@ impl Shell {
                 )
             })
             .child(div().flex_1())
-            .when(width != Width::Narrow, |header| {
+            .when(widths.shows(Column::Cpu), |header| {
                 // In line with the rows, which have more space between their columns.
-                let usage = usage_columns(self.usage_of(self.inside(project)));
+                let usage = usage_columns(widths, self.usage_of(self.inside(project)));
                 header.child(
                     div()
                         .flex_none()
@@ -175,7 +266,7 @@ impl Shell {
                         .pr(px(6.))
                         .text_color(tokens.ink2)
                         .children(usage)
-                        .child(since_column()),
+                        .child(cell(Column::Since, widths)),
                 )
             })
             .child(self.project_tools(project, cx))
@@ -194,7 +285,7 @@ impl Shell {
         &self,
         container: &Container,
         slice: Slice,
-        width: Width,
+        widths: Widths,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
@@ -236,9 +327,9 @@ impl Shell {
                     )
                     .child(self.explain(container, &tokens)),
             )
-            .when(width == Width::Full, |row| {
+            .when(widths.shows(Column::Image), |row| {
                 row.child(
-                    image_column()
+                    cell(Column::Image, widths)
                         .truncate()
                         .font_family(tokens.mono_font.clone())
                         .text_size(tokens.mono_size)
@@ -246,12 +337,16 @@ impl Shell {
                         .child(container.image.clone()),
                 )
             })
-            .child(render_port(container, cx))
-            .when(width != Width::Narrow, |row| {
-                let usage = usage_columns(self.usage_of([container]));
+            .child(render_port(container, widths, cx))
+            .when(widths.shows(Column::Cpu), |row| {
+                let usage = usage_columns(widths, self.usage_of([container]));
                 row.children(usage.map(|column| column.text_color(tokens.ink2)))
             })
-            .child(since_column().text_color(tokens.ink2).child(age(container)))
+            .child(
+                cell(Column::Since, widths)
+                    .text_color(tokens.ink2)
+                    .child(age(container)),
+            )
             .child(self.row_tools(container, cx))
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
@@ -259,17 +354,35 @@ impl Shell {
                         return;
                     };
                     this.clicked(Area::List, Spot::Container(container.id.clone()));
-                    if event.click_count() > 1 {
-                        this.open(&container, cx);
-                    } else {
-                        this.select(&container, cx);
-                    }
+                    this.pressed = Some((container.id.clone(), event.position()));
+                    this.select(&container, cx);
                 }),
             );
         div()
             .when(slice == Slice::Last, |line| line.pb(px(GAP)))
             .child(panel(slice, &tokens).child(row))
             .into_any_element()
+    }
+
+    /// A double click on a row opens its tab. By the second click the details are open, and they or
+    /// a link can be under the pointer, so this comes before them.
+    pub(super) fn second_click(
+        &mut self,
+        event: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some((id, at)) = self.pressed.take() else {
+            return;
+        };
+        let moved = event.position - at;
+        let near = moved.x.abs() < px(4.) && moved.y.abs() < px(4.);
+        if event.click_count == 2 && near && event.button == MouseButton::Left {
+            cx.stop_propagation();
+            if let Some(container) = self.container(&id).cloned() {
+                self.open(&container, cx);
+            }
+        }
     }
 
     fn inside(&self, project: &Project) -> impl Iterator<Item = &Container> {
@@ -410,7 +523,7 @@ fn why(container: &Container) -> Option<String> {
 }
 
 /// Since it last started or stopped.
-fn age(container: &Container) -> String {
+pub(super) fn age(container: &Container) -> String {
     let at = if container.exit_code.is_some() {
         container.finished_at
     } else {
@@ -419,12 +532,12 @@ fn age(container: &Container) -> String {
     at.map(when::since).unwrap_or_default()
 }
 
-fn render_port(container: &Container, cx: &Context<'_, Shell>) -> Div {
+fn render_port(container: &Container, widths: Widths, cx: &Context<'_, Shell>) -> Div {
     let tokens = Tokens::of(cx);
     let mut ports = layout::open_ports(&container.ports).into_iter();
     let first = ports.next();
     let more = ports.count();
-    port_column()
+    cell(Column::Port, widths)
         .flex()
         .gap(px(5.))
         .children(first.map(|port| {
@@ -470,53 +583,75 @@ pub(super) fn columns() -> Div {
         .px(px(10.))
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(COLUMN_GAP))
 }
 
 pub(super) fn name_column() -> Div {
     div().flex_1().min_w_0()
 }
 
-fn image_column() -> Div {
-    div().w(sized(220.)).flex_none()
-}
-
-fn usage_columns(usage: Option<(String, String)>) -> [Div; 2] {
-    let (cpu, memory) = usage.unwrap_or_default();
-    let column = |width, text: String| div().w(width).flex_none().flex().justify_end().child(text);
-    [
-        column(sized(usage::CPU), cpu),
-        column(sized(usage::MEMORY), memory),
-    ]
-}
-
-/// How many columns fit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Width {
-    Narrow,
-    /// With CPU and memory.
-    Middle,
-    /// With the image too.
-    Full,
-}
-
-impl Width {
-    fn of(width: f32) -> Self {
-        if width >= layout::SHOW_IMAGE {
-            Self::Full
-        } else if width >= layout::SHOW_USAGE {
-            Self::Middle
-        } else {
-            Self::Narrow
-        }
+/// The place of a column in any line of a list.
+pub(super) fn cell(column: Column, widths: Widths) -> Div {
+    let cell = div().w(sized(widths.of(column))).flex_none().min_w_0();
+    match column {
+        // Numbers are compared by their ends.
+        Column::Cpu | Column::Memory | Column::Size => cell.flex().justify_end(),
+        // After numbers that end at the right.
+        Column::Since => cell.pl(px(8.)),
+        _ => cell,
     }
 }
 
-fn port_column() -> Div {
-    div().w(sized(84.)).flex_none()
+fn usage_columns(widths: Widths, usage: Option<(String, String)>) -> [Div; 2] {
+    let (cpu, memory) = usage.unwrap_or_default();
+    [
+        cell(Column::Cpu, widths).child(cpu),
+        cell(Column::Memory, widths).child(memory),
+    ]
 }
 
-fn since_column() -> Div {
-    // After numbers that end at the right.
-    div().w(sized(68.)).pl(px(8.)).flex_none()
+/// The titles of the columns after the name, each with an edge to drag. `index` is of the line.
+pub(super) fn titles(index: usize, widths: Widths, cx: &mut Context<'_, Shell>) -> Vec<Div> {
+    let tokens = Tokens::of(cx);
+    let titles = widths.shown().iter().map(|column| {
+        let column = *column;
+        let edge = div()
+            .id(gpui_kit::ElementId::Name(
+                format!("edge-{index}-{}", column.key()).into(),
+            ))
+            .test_support()
+            .aria_label(format!("{} width", column.title()))
+            .absolute()
+            .top(px(-8.))
+            .bottom(px(-8.))
+            .left(px(-12.))
+            .w(px(10.))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .group("column-edge")
+            .child(drag_line("column-edge", &tokens))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    this.resizing = Some(Resizing {
+                        column,
+                        x: f32::from(event.position.x),
+                        widths,
+                    });
+                }),
+            )
+            .on_drag(ColumnEdge, |_, _, _, cx| cx.new(|_| ColumnEdge))
+            .on_click(
+                cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                    if event.click_count() == 2 {
+                        widths.reset(&mut this.saved.columns);
+                        this.moved(cx);
+                    }
+                }),
+            );
+        cell(column, widths)
+            .relative()
+            .child(edge)
+            .child(div().min_w_0().truncate().child(column.title()))
+    });
+    titles.collect()
 }

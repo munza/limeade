@@ -2,6 +2,7 @@
 
 mod acting;
 mod asking;
+mod cleanup;
 mod colima;
 mod commands;
 mod compose;
@@ -18,6 +19,7 @@ mod new_profile;
 mod overlay;
 mod panes;
 mod preferences;
+mod resource_details;
 mod resources;
 mod setup;
 mod sidebar;
@@ -38,13 +40,14 @@ use engine::{
 };
 use gpui_kit::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
-    ListState, ParentElement, Render, ScrollHandle, Styled, Subscription, Task, Window, div,
-    prelude::FluentBuilder, px,
+    ListState, ParentElement, Pixels, Point, Render, ScrollHandle, Styled, Subscription, Task,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use acting::{Busy, Removal};
 use colima::ColimaPage;
 use compose::Compose;
+use containers::Resizing;
 use details::{Loaded, Selected};
 use dialog::Dialog;
 use keyboard::Cursor;
@@ -121,6 +124,10 @@ pub struct Shell {
     usage: Usage,
     resources: Resources,
     compose: Compose,
+    /// The row that was clicked last, and where.
+    pressed: Option<(String, Point<Pixels>)>,
+    /// The edge of a column that is dragged.
+    resizing: Option<Resizing>,
     cursor: Cursor,
     /// The place of the keys has to come into view with the next frame.
     reveal: Cell<bool>,
@@ -236,6 +243,8 @@ impl Shell {
             usage: Usage::new(window.is_visible(), cx.background_executor().clone()),
             resources: Resources::default(),
             compose: Compose::default(),
+            pressed: None,
+            resizing: None,
             cursor: Cursor::default(),
             reveal: Cell::new(false),
             sidebar_scroll: ScrollHandle::new(),
@@ -411,8 +420,12 @@ impl Shell {
 
     /// The width of the list, without the details beside it.
     fn content_width(&self, window: &Window) -> f32 {
-        let details = self.selected.is_some() && self.details_fit(window);
-        self.main_width(window) - if details { layout::DETAILS + 8. } else { 0. }
+        let main = self.main_width(window);
+        if self.has_details() && layout::details_fit(main) {
+            main - self.details_width(window) - layout::GAP
+        } else {
+            main
+        }
     }
 
     fn main_width(&self, window: &Window) -> f32 {
@@ -424,8 +437,8 @@ impl Shell {
         f32::from(window.viewport_size().width) - sidebar
     }
 
-    fn details_fit(&self, window: &Window) -> bool {
-        self.main_width(window) >= layout::CONTENT_MIN + layout::DETAILS + 8.
+    fn details_width(&self, window: &Window) -> f32 {
+        layout::details_width(self.saved.details_width, self.main_width(window))
     }
 
     /// Whether a step of the history can still be shown.
@@ -750,6 +763,7 @@ impl Render for Shell {
                     div()
                         .id("main")
                         .key_context("Main")
+                        .capture_any_mouse_down(cx.listener(Self::second_click))
                         .track_focus(&self.focus)
                         .size_full()
                         .flex()

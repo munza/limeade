@@ -40,3 +40,4 @@ Adds `logs --follow` and `stats`. Reading and splitting log streams, including T
 - A tab that is open but not in view keeps following. After Docker was away, the log is read again from its last 1,000 lines.
 - Stats start 200 ms after something comes into view, so scrolling past a row does not open a stream. They stop while the window is covered or minimized. The window shows new numbers at most once a second.
 - CPU and memory are left out of a list narrower than 640 px, and the image below 860 px.
+- The line between the log and the other panes can be dragged. It is the same for all containers, and is saved.

@@ -15,7 +15,7 @@ use crate::{
     layout::sized,
     nav::{Place, Tab},
     theme::Tokens,
-    widgets::{Control, icon, icon_button, status_mark},
+    widgets::{Control, button, icon, icon_button, status_mark},
 };
 
 /// A tab on its way to another place in the bar.
@@ -49,7 +49,7 @@ impl Shell {
         let open = self.nav.open();
         let colima_on = self.nav.is_at_colima();
         let section = self.section();
-        let list_on = (open.active.is_none() || section.is_some()) && !colima_on;
+        let list_on = open.active.is_none() || section.is_some();
         let name = section_name(section);
         let current = self
             .nav
@@ -57,18 +57,22 @@ impl Shell {
             .and_then(|tab| self.container(&tab.id))
             .cloned();
 
-        let mut tabs = vec![
-            Self::render_tab(0, name, list_on, cx)
-                .child(section_icon(section))
-                .child(name)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let filter = this.nav.open().filter.clone();
-                    this.go(this.list_place(filter), cx);
-                }))
-                .into_any_element(),
-        ];
+        let mut tabs = Vec::new();
+        // The page about Colima is not a place among the tabs, so it has the bar for itself.
+        if !colima_on {
+            tabs.push(
+                Self::render_tab(0, name, list_on, cx)
+                    .child(section_icon(section))
+                    .child(name)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let filter = this.nav.open().filter.clone();
+                        this.go(this.list_place(filter), cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
         // Each section has a bar of its own, and only containers open in tabs.
-        let shown = open.tabs.iter().filter(|_| section.is_none());
+        let shown = open.tabs.iter().filter(|_| section.is_none() && !colima_on);
         for (index, tab) in shown.enumerate() {
             tabs.push(self.render_container_tab(index, tab, cx).into_any_element());
         }
@@ -150,13 +154,26 @@ impl Shell {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(tabs),
             )
-            .children(current.map(|container| {
+            .child(
                 div()
                     .ml_auto()
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(self.row_tools(&container, cx))
-            }))
+                    .children(current.map(|container| self.row_tools(&container, cx)))
+                    .when(!colima_on && self.is_readable(), |tools| {
+                        tools.child(
+                            button("clean-up", "Clean up", self.is_connected(), cx)
+                                .gap(px(7.))
+                                .child(icon(assets::IconName::BrushCleaning))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.ask_cleanup(window, cx);
+                                })),
+                        )
+                    }),
+            )
     }
 
     fn render_tab(index: usize, name: &str, on: bool, cx: &mut Context<'_, Self>) -> Control {

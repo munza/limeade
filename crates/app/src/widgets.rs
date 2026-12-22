@@ -6,8 +6,9 @@ use engine::ContainerStatus;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Transformation,
+    accesskit::{Role, Toggled},
     base::{ObservedElement, TestSupportExt},
-    component::{Icon, tooltip::Tooltip},
+    component::{Icon, IconName, tooltip::Tooltip},
     div, percentage,
     prelude::FluentBuilder,
     px, svg,
@@ -52,6 +53,53 @@ pub(crate) fn status_mark(status: ContainerStatus, tokens: &Tokens) -> AnyElemen
     }
 }
 
+/// Where a width can be dragged: a line that shows under the pointer.
+pub(crate) fn drag_line(group: &'static str, tokens: &Tokens) -> Div {
+    let color = tokens.focus;
+    div()
+        .w(px(3.))
+        .h_full()
+        .mx_auto()
+        .rounded_full()
+        .group_hover(group, move |style| style.bg(color))
+}
+
+/// A box to tick. The click is for the caller.
+pub(crate) fn tick_box(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: Toggled,
+    tokens: &Tokens,
+) -> Control {
+    let mark = match on {
+        Toggled::False => None,
+        Toggled::True => Some(IconName::Check),
+        Toggled::Mixed => Some(IconName::Minus),
+    };
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_toggled(on)
+        .size(sized(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if mark.is_some() {
+            tokens.ink
+        } else {
+            tokens.ink3
+        })
+        .when(mark.is_some(), |tick| {
+            tick.bg(tokens.ink).text_color(tokens.pane)
+        })
+        .children(mark.map(|mark| icon(mark).size(sized(12.))))
+}
+
 /// A small count or word on a quiet background.
 pub(crate) fn badge(text: impl Into<SharedString>, tokens: &Tokens) -> Div {
     div()
@@ -89,7 +137,7 @@ pub(crate) fn icon_button(
         .justify_center()
         .rounded(px(6.))
         .text_color(tokens.ink3)
-        .role(gpui_kit::accesskit::Role::Button)
+        .role(Role::Button)
         .aria_label(label.clone())
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .map(|button| {
@@ -107,7 +155,7 @@ pub(crate) fn link(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: 
     div()
         .id(id)
         .test_support()
-        .role(gpui_kit::accesskit::Role::Link)
+        .role(Role::Link)
         .aria_label(text.clone())
         .min_w_0()
         .truncate()
@@ -145,7 +193,7 @@ pub(crate) fn button(
     div()
         .id(id)
         .test_support()
-        .role(gpui_kit::accesskit::Role::Button)
+        .role(Role::Button)
         .aria_label(label.clone())
         .flex_none()
         .px(px(11.))

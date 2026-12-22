@@ -359,7 +359,7 @@ impl Shell {
 }
 
 /// `None` when all went: the list shows that.
-fn what_stayed(outcomes: &[Outcome]) -> Option<String> {
+pub(super) fn what_stayed(outcomes: &[Outcome]) -> Option<String> {
     let failed: Vec<_> = outcomes
         .iter()
         .filter_map(|outcome| Some((&outcome.target.name, outcome.result.as_ref().err()?)))

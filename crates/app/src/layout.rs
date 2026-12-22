@@ -34,9 +34,26 @@ pub fn sidebar_width(wanted: f32, window: f32) -> f32 {
     }
 }
 
-pub const DETAILS: f32 = 288.;
+pub const DETAILS_MIN: f32 = 280.;
+/// Between the panels.
+pub const GAP: f32 = 8.;
+
+/// Whether the details fit beside the list. Otherwise they go over it.
+#[must_use]
+pub fn details_fit(main: f32) -> bool {
+    main >= CONTENT_MIN + DETAILS_MIN + GAP
+}
+
+/// Of the space without the sidebar. A wide window gives the details more, until the user chose.
+#[must_use]
+pub fn details_width(wanted: Option<f32>, main: f32) -> f32 {
+    let first = (main * 0.34).clamp(320., 520.);
+    let wanted = wanted.filter(|wanted| wanted.is_finite()).unwrap_or(first);
+    let left = if details_fit(main) { CONTENT_MIN } else { 40. };
+    wanted.clamp(DETAILS_MIN, (main - left - GAP).max(DETAILS_MIN))
+}
 /// Narrower lists leave the image out.
-pub const SHOW_IMAGE: f32 = 860.;
+pub const SHOW_IMAGE: f32 = 720.;
 /// And even narrower ones CPU and memory.
 pub const SHOW_USAGE: f32 = 640.;
 
@@ -61,6 +78,17 @@ pub fn url(port: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_details_leave_room_for_the_list() {
+        assert_eq!(details_width(None, 1200.), 408.);
+        assert_eq!(details_width(None, 3000.), 520.);
+        assert_eq!(details_width(Some(900.), 1200.), 772.);
+        assert_eq!(details_width(Some(10.), 1200.), 280.);
+        assert_eq!(details_width(Some(f32::NAN), 1200.), 408.);
+        assert_eq!(details_width(None, 710.), 282.);
+        assert_eq!(details_width(None, 600.), 320., "over the list");
+    }
 
     #[test]
     fn the_sidebar_stays_in_its_limits() {
