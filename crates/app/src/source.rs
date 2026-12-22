@@ -50,6 +50,7 @@ pub trait Backend {
     ) -> Answer<ProfileConfirmed>;
     fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()>;
     fn tools(&self) -> Answer<Tools>;
+    fn terminals(&self) -> Answer<Vec<String>>;
     fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>>;
     fn use_folder(&self, folder: PathBuf) -> Answer<Tools>;
 }
@@ -241,6 +242,11 @@ impl Backend for Live {
     fn tools(&self) -> Answer<Tools> {
         let engine = self.engine.clone();
         self.answer(async move { Ok(engine.tools().await) })
+    }
+
+    fn terminals(&self) -> Answer<Vec<String>> {
+        let engine = self.engine.clone();
+        self.answer(async move { Ok(engine.terminals()) })
     }
 
     fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>> {

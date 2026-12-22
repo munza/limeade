@@ -8,7 +8,7 @@ use crate::{
     actions::{
         self, CloseTab, CopyId, CopyLines, FilterLogs, FollowLogs, GoBack, GoForward,
         GoToContainers, NextTab, OpenLogs, OpenPort, PreviousTab, Quit, Remove, Restart, Search,
-        ShowPanes, ShowShortcuts, StartOrStop, ToggleSidebar,
+        ShowPanes, ShowSettings, ShowShortcuts, StartOrStop, ToggleSidebar,
     },
     layout,
     nav::{Filter, Place},
@@ -248,6 +248,7 @@ impl Shell {
                 .active_tab()
                 .map(|_| window("Close tab", || Box::new(CloseTab))),
             Some(window(sidebar, || Box::new(ToggleSidebar))),
+            Some(window("Settings", || Box::new(ShowSettings))),
             Some(window("Shortcuts", || Box::new(ShowShortcuts))),
             Some(window("Quit", || Box::new(Quit))),
         ];

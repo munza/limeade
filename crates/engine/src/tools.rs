@@ -13,7 +13,8 @@ use crate::{
     Engine, EngineError, ErrorCode, Host, host::is_program, lock::Lock, plugins, run::Job,
 };
 
-const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+/// macOS looks at a new program before it runs for the first time.
+const FIRST_RUN_TIMEOUT: Duration = Duration::from_secs(60);
 /// Of Homebrew's output, in an error.
 const LAST_LINES: usize = 3;
 
@@ -141,23 +142,23 @@ pub enum InstallProgress {
     Ended(Result<(), EngineError>),
 }
 
-pub(crate) async fn check(host: &Host) -> Tools {
-    let states = Tool::ALL.map(|tool| async move { (tool, state(tool, host).await) });
+pub(crate) async fn check(host: &Host, timeout: Duration) -> Tools {
+    let states = Tool::ALL.map(|tool| async move { (tool, state(tool, host, timeout).await) });
     Tools {
         states: futures_util::future::join_all(states).await,
         has_homebrew: host.brew.is_some(),
     }
 }
 
-async fn state(tool: Tool, host: &Host) -> ToolState {
+async fn state(tool: Tool, host: &Host, timeout: Duration) -> ToolState {
     match tool.program(host) {
-        Some(program) => ask(tool, program, host).await,
+        Some(program) => ask(tool, program, host, timeout).await,
         None => ToolState::Missing,
     }
 }
 
 /// Runs it: a file with the right name can still be broken.
-async fn ask(tool: Tool, program: &Path, host: &Host) -> ToolState {
+async fn ask(tool: Tool, program: &Path, host: &Host, timeout: Duration) -> ToolState {
     let failed = |cause: String| {
         ToolState::Failed(
             EngineError::new(
@@ -174,12 +175,9 @@ async fn ask(tool: Tool, program: &Path, host: &Host) -> ToolState {
         .envs(host.tool_env())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let output = match tokio::time::timeout(CHECK_TIMEOUT, command.output()).await {
+    let output = match tokio::time::timeout(timeout, command.output()).await {
         Err(_elapsed) => {
-            return failed(format!(
-                "It gave no answer in {} s",
-                CHECK_TIMEOUT.as_secs()
-            ));
+            return failed(format!("It gave no answer in {} s", timeout.as_secs()));
         }
         Ok(Err(error)) => return failed(error.to_string()),
         Ok(Ok(output)) => output,
@@ -247,7 +245,7 @@ impl Install {
         }
         self.engine.find_again();
         let host = self.engine.host();
-        let mut tools = check(&host).await;
+        let mut tools = check(&host, FIRST_RUN_TIMEOUT).await;
         let plugin_missing = |tools: &Tools| tools.missing().iter().any(|tool| !tool.is_needed());
         if tools.has(Tool::Docker) && plugin_missing(&tools) {
             drop(
@@ -255,7 +253,7 @@ impl Install {
                     .await,
             );
             self.tell_docker(&host).await?;
-            tools = check(&host).await;
+            tools = check(&host, FIRST_RUN_TIMEOUT).await;
         }
         let left: Vec<_> = tools.missing().iter().map(|tool| tool.name()).collect();
         if left.is_empty() {
@@ -324,7 +322,7 @@ impl Install {
             .envs(host.tool_env())
             .stdin(Stdio::null())
             .kill_on_drop(true);
-        let output = tokio::time::timeout(CHECK_TIMEOUT, command.output()).await;
+        let output = tokio::time::timeout(FIRST_RUN_TIMEOUT, command.output()).await;
         let output = output.unwrap_or_else(|elapsed| Err(io::Error::other(elapsed)));
         let prefix = output.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
         let prefix = prefix.ok().filter(|prefix| prefix.starts_with('/'));
@@ -346,7 +344,10 @@ pub(crate) async fn in_folder(host: &Host, folder: &Path) -> Vec<(Tool, PathBuf)
     for tool in [Tool::Colima, Tool::Docker] {
         let program = folder.join(tool.formula());
         if is_program(&program)
-            && matches!(ask(tool, &program, host).await, ToolState::Found { .. })
+            && matches!(
+                ask(tool, &program, host, FIRST_RUN_TIMEOUT).await,
+                ToolState::Found { .. }
+            )
         {
             found.push((tool, program));
         }
@@ -364,6 +365,8 @@ mod tests {
     fn engine(tools: &FakeTools) -> Engine {
         let mut env = HostEnv::bare(tools.home());
         env.folders.insert(0, tools.bin());
+        // A busy Mac is slow to run a new script, and only one test is about that.
+        env.check_timeout = FIRST_RUN_TIMEOUT;
         Engine::new(&Config::default(), &env).unwrap()
     }
 
@@ -411,19 +414,32 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_check_that_hangs_or_fails_is_not_a_missing_tool() {
-        let fake = FakeTools::new();
-        fake.program("colima", "sleep 30");
-        fake.program("docker", "exit 3");
-        let tools = engine(&fake).tools().await;
-        let failed = |index: usize| match &tools.states[index].1 {
+    fn cause(tools: &Tools, index: usize) -> String {
+        match &tools.states[index].1 {
             ToolState::Failed(error) => error.cause.clone().unwrap(),
             other => panic!("{other:?}"),
-        };
-        assert_eq!(failed(0), "It gave no answer in 5 s");
-        assert!(failed(1).contains('3'));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tool_that_does_not_work_is_not_missing() {
+        let fake = FakeTools::new();
+        fake.add("colima");
+        fake.program("docker", "exit 3");
+        let tools = engine(&fake).tools().await;
+        assert!(cause(&tools, 1).contains('3'));
         assert_eq!(tools.missing(), [Tool::Compose, Tool::Buildx]);
+    }
+
+    #[tokio::test]
+    async fn a_check_that_hangs_ends() {
+        let fake = FakeTools::new();
+        fake.program("colima", "sleep 30");
+        let mut env = HostEnv::bare(fake.home());
+        env.folders.insert(0, fake.bin());
+        env.check_timeout = Duration::from_secs(1);
+        let engine = Engine::new(&Config::default(), &env).unwrap();
+        assert_eq!(cause(&engine.tools().await, 0), "It gave no answer in 1 s");
     }
 
     #[tokio::test]

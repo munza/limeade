@@ -7,8 +7,8 @@ use std::{
 
 use engine::{Container, ContainerState, Loop, Reading, Stats};
 use gpui_kit::{
-    AnyElement, BackgroundExecutor, Context, IntoElement, ParentElement, Pixels, Styled, Task,
-    canvas, div, point, px,
+    AnyElement, BackgroundExecutor, Context, IntoElement, ParentElement, Styled, Task, canvas, div,
+    point, px,
 };
 use time::OffsetDateTime;
 
@@ -313,8 +313,8 @@ pub(super) fn size(bytes: u64) -> String {
 }
 
 /// Columns of the list.
-pub(super) const CPU: Pixels = px(52.);
-pub(super) const MEMORY: Pixels = px(60.);
+pub(super) const CPU: f32 = 52.;
+pub(super) const MEMORY: f32 = 60.;
 
 #[cfg(test)]
 mod tests {

@@ -3,6 +3,7 @@ use std::{
     ffi::OsString,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use crate::Config;
@@ -19,6 +20,8 @@ pub struct HostEnv {
     /// Where to look for programs after `path`. Not a constant, so that a test can keep away from
     /// the tools of the Mac it runs on.
     pub folders: Vec<PathBuf>,
+    /// How long a tool may take to say its version.
+    pub check_timeout: Duration,
 }
 
 impl HostEnv {
@@ -52,6 +55,7 @@ impl HostEnv {
             path: None,
             colima_home: None,
             docker_config: None,
+            check_timeout: Duration::from_secs(5),
             folders: ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
                 .map(PathBuf::from)
                 .into(),
@@ -68,6 +72,7 @@ pub struct Host {
     pub colima_home: PathBuf,
     /// The folder with Docker's own config.
     pub docker_config: PathBuf,
+    pub(crate) check_timeout: Duration,
     /// Our own folder, with the config, locks and logs of starts.
     pub files: PathBuf,
     /// `PATH` for the programs we start. Colima looks up `docker`, `limactl` and `sw_vers` itself.
@@ -113,6 +118,7 @@ impl Host {
             colima: find(&config.colima, "colima"),
             docker: find(&config.docker, "docker"),
             brew: find(&None, "brew"),
+            check_timeout: env.check_timeout,
             docker_config: env
                 .docker_config
                 .clone()

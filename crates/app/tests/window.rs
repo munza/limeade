@@ -11,6 +11,7 @@ mod window {
         nav::{Filter, Place},
         saved::Saved,
         shell::Shell,
+        theme::Tokens,
     };
     use engine::{
         Container, ContainerState, Ended, EngineError, ErrorCode, InstallProgress, InstallStep,
@@ -550,6 +551,98 @@ mod window {
         app.write("Tools");
         app.press("enter");
         assert!(app.shows("Installing"), "it goes on");
+    }
+
+    fn after(app: &mut Opened<'_>, seconds: u64) {
+        let time = std::time::Duration::from_secs(seconds);
+        app.cx.executor().advance_clock(time);
+        app.cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn settings_apply_at_once_and_are_saved(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("config.toml");
+        std::fs::write(&config, "# mine\ntheme = \"dark\" # at night\nx = 1\n").unwrap();
+        let read = || std::fs::read_to_string(&config).unwrap();
+        let path = folder.path().join("state.toml");
+        let mut app = Opened::new(Saved::default(), Some(path), cx);
+        let dark = app.cx.update(|cx| Tokens::of(cx).chrome);
+        app.click("Settings (⌘,)");
+        app.click("Light");
+        assert_ne!(app.cx.update(|cx| Tokens::of(cx).chrome), dark);
+        for _ in 0..5 {
+            // The last two do nothing: 16 is the most.
+            app.click("Larger interface size");
+        }
+        app.click("Smaller terminal size");
+        app.click("Open shell in, System");
+        assert!(app.shows("Open shell in"));
+        app.write("ghost");
+        app.press("enter");
+        assert!(app.shows("Open shell in, Ghostty"));
+        after(&mut app, 1);
+        assert_eq!(
+            read(),
+            "# mine\ntheme = \"light\" # at night\nx = 1\nui_size = 16\nmono_size = 11\n\
+             terminal = \"Ghostty\"\n"
+        );
+
+        app.click("Restore defaults");
+        assert!(app.shows("Open shell in, System"));
+        after(&mut app, 1);
+        assert_eq!(
+            read(),
+            "# mine\ntheme = \"system\" # at night\nx = 1\nui_size = 13\nmono_size = 12\n\
+             terminal = \"system\"\n"
+        );
+        app.press("escape");
+        assert!(!app.shows("Restore defaults"));
+        // The keys are back in the window, and open it again.
+        app.press("cmd-,");
+        assert!(app.shows("Restore defaults"));
+    }
+
+    #[gpui_kit::test]
+    fn follows_the_config_file(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("config.toml");
+        std::fs::write(&config, "ui_size = 40\nmono_size = 14\n").unwrap();
+        let path = folder.path().join("state.toml");
+        let mut app = Opened::new(Saved::default(), Some(path), cx);
+        let sizes = |app: &mut Opened<'_>| {
+            let tokens = app.cx.update(|cx| Tokens::of(cx));
+            (f32::from(tokens.ui_size), f32::from(tokens.mono_size))
+        };
+        assert_eq!(sizes(&mut app), (13., 14.));
+        let wrong = "In config.toml, `ui_size` has to be a whole number from 12 to 16. The default is used.";
+        assert!(app.shows(wrong));
+
+        std::fs::write(&config, "ui_size = 15\n").unwrap();
+        after(&mut app, 3);
+        assert_eq!(sizes(&mut app), (15., 12.));
+        // A broken file changes nothing, and is not overwritten.
+        std::fs::write(&config, "ui_size = ").unwrap();
+        after(&mut app, 3);
+        assert_eq!(sizes(&mut app), (15., 12.));
+        app.press("cmd-,");
+        app.click("Dark");
+        after(&mut app, 1);
+        assert!(app.shows("The config file could not be changed"));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "ui_size = ");
+    }
+
+    #[gpui_kit::test]
+    fn a_terminal_that_is_gone_is_named(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("config.toml"), "terminal = \"Gone\"").unwrap();
+        let path = folder.path().join("state.toml");
+        let mut app = Opened::new(Saved::default(), Some(path), cx);
+        assert!(app.shows("Gone is not on this Mac any more. The system's own is used."));
+        app.press("cmd-,");
+        assert!(app.shows("Open shell in, System"));
+        app.click("All installed");
+        assert!(app.shows("All tools are installed"));
     }
 
     #[gpui_kit::test]

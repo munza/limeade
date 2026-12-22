@@ -7,6 +7,7 @@ use gpui_kit::{
 
 use super::{Shell, asking::Wanted};
 use crate::{
+    layout::sized,
     nav::{Filter, Place},
     theme::Tokens,
     when,
@@ -171,7 +172,7 @@ impl Shell {
             .gap(px(12.))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(sized(16.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(format!("No containers in {} yet", self.snapshot.profile)),
             )
@@ -261,7 +262,7 @@ fn message(title: String, text: String, buttons: Vec<AnyElement>, tokens: &Token
         .p(px(20.))
         .child(
             div()
-                .text_size(px(16.))
+                .text_size(sized(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )

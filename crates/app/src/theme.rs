@@ -6,7 +6,7 @@ use gpui_kit::{
     px, rgb,
 };
 
-use crate::settings::{Settings, ThemeChoice};
+use crate::{layout, settings::Settings};
 
 #[derive(Debug, Clone)]
 pub struct Tokens {
@@ -67,17 +67,26 @@ impl Tokens {
 
     /// The Kit's own parts, such as tooltips and scrollbars, change with ours.
     pub fn follow(system: WindowAppearance, cx: &mut App) {
-        let choice = cx
-            .try_global::<Settings>()
-            .map_or(ThemeChoice::System, |settings| settings.theme);
-        let dark = choice.is_dark(system);
+        let settings = Settings::of(cx);
+        let dark = settings.theme.is_dark(system);
         let mode = if dark {
             ThemeMode::Dark
         } else {
             ThemeMode::Light
         };
         Theme::change(mode, None, cx);
-        cx.set_global(Self::new(dark));
+        let mut tokens = Self::new(dark);
+        tokens.ui_font = settings.ui_font.unwrap_or(tokens.ui_font);
+        tokens.ui_size = px(settings.ui_size.into());
+        tokens.mono_font = settings.mono_font.unwrap_or(tokens.mono_font);
+        tokens.mono_size = px(settings.mono_size.into());
+        Theme::update(cx, |theme| {
+            theme.font_family = tokens.ui_font.clone();
+            // All of `layout::sized` follows this one.
+            theme.font_size = tokens.ui_size * (layout::KIT_TEXT / layout::TEXT);
+            theme.mono_font_family = tokens.mono_font.clone();
+        });
+        cx.set_global(tokens);
     }
 
     /// Labels are a little smaller than the text.

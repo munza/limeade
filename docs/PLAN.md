@@ -76,7 +76,7 @@ So the engine looks in our config, then the environment, then known locations, a
 
 ### Config
 
-All programs read the same file. Only the app's Settings writes it.
+All programs read the same file. Only the app writes it: from Settings, and when a folder with the tools is chosen. It keeps comments and keys that it does not know.
 
 `~/.config/colima-gui/config.toml`, optional:
 

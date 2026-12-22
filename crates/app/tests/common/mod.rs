@@ -339,6 +339,10 @@ impl Backend for Fake {
         Box::pin(ready(Ok(self.tools.borrow().clone())))
     }
 
+    fn terminals(&self) -> Answer<Vec<String>> {
+        Box::pin(ready(Ok(vec!["Terminal".into(), "Ghostty".into()])))
+    }
+
     fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>> {
         self.note("install".into());
         let (send, receive) = mpsc::channel(64);

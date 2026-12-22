@@ -14,6 +14,7 @@ mod menu;
 mod new_profile;
 mod overlay;
 mod panes;
+mod preferences;
 mod setup;
 mod sidebar;
 mod tabs;
@@ -44,6 +45,7 @@ use keyboard::Cursor;
 use logs::LogPane;
 use overlay::Overlay;
 use panes::Panes;
+use preferences::Preferences;
 use setup::Setup;
 use usage::Usage;
 use work::Work;
@@ -53,12 +55,13 @@ use crate::{
         Activate, CloseTab, CopyId, CopyLines, Dismiss, FilterLogs, FollowLogs, GoBack, GoForward,
         GoToContainers, GoToTab, MoveDown, MoveLeft, MoveRight, MoveUp, NextButton, NextTab,
         OpenLogs, OpenPort, PreviousButton, PreviousTab, Remove, Restart, Search, ShowActions,
-        ShowPanes, ShowShortcuts, StartOrStop, ToggleSidebar,
+        ShowPanes, ShowSettings, ShowShortcuts, StartOrStop, ToggleSidebar,
     },
     layout,
     list::{self, Item},
     nav::{Filter, Nav, Place, Stop, Tab},
     saved::{Saved, WindowSize},
+    settings,
     source::Source,
     theme::Tokens,
     tree::Order,
@@ -102,6 +105,7 @@ pub struct Shell {
     /// The data of the page about the profile, while that is open.
     colima: Option<ColimaPage>,
     setup: Setup,
+    preferences: Preferences,
     overlay: Option<Overlay>,
     /// Of the open tabs that were looked at.
     logs: BTreeMap<String, LogPane>,
@@ -128,6 +132,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Self {
+        let config = saved_path.as_deref().map(settings::beside);
+        let (preferences, said) = Preferences::load(config, cx);
+        let notice = notice.or(said);
         Tokens::follow(window.appearance(), cx);
         let subscriptions = vec![
             cx.observe_window_appearance(window, |_, window, cx| {
@@ -212,6 +219,7 @@ impl Shell {
             work: BTreeMap::new(),
             colima: None,
             setup: Setup::new(cx),
+            preferences,
             overlay: None,
             logs: BTreeMap::new(),
             panes: BTreeMap::new(),
@@ -229,6 +237,7 @@ impl Shell {
         shell.show(snapshot, cx);
         shell.read_profiles(cx);
         shell.check_tools(cx);
+        shell.check_installed(cx);
         let scrolled = cx.weak_entity();
         shell.list.set_scroll_handler(move |_, _, cx| {
             if scrolled.update(cx, |this, cx| this.usage_soon(cx)).is_err() {
@@ -497,7 +506,9 @@ impl Shell {
     }
 
     fn sidebar_width(&self, window: &Window) -> f32 {
-        let wanted = self.saved.sidebar_width.unwrap_or(layout::SIDEBAR);
+        // Larger text needs more room, until the user chose a width.
+        let larger = f32::from(window.rem_size()) / layout::KIT_TEXT;
+        let wanted = self.saved.sidebar_width.unwrap_or(layout::SIDEBAR * larger);
         layout::sidebar_width(wanted, window.viewport_size().width.into())
     }
 
@@ -536,6 +547,7 @@ impl Shell {
     }
 
     fn save_now(&self) {
+        self.preferences.save_now();
         if let Some(path) = &self.saved_path {
             store(&self.to_save(), path);
         }
@@ -605,6 +617,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Search, window, cx| this.toggle_search(window, cx)))
             .on_action(cx.listener(|this, _: &ShowActions, window, cx| {
                 this.toggle_actions(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                this.toggle_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.toggle_shortcuts(window, cx);

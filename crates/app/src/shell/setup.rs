@@ -17,7 +17,7 @@ use super::{
     work::{Mark, heading, log_box, reason, step_row},
 };
 use crate::{
-    layout,
+    layout::{self, sized},
     theme::Tokens,
     widgets::{Control, badge, button, icon, icon_button, link},
 };
@@ -77,6 +77,16 @@ impl Setup {
         self.tools.as_ref().map(Tools::missing).unwrap_or_default()
     }
 
+    /// For the row in the settings.
+    fn word(&self) -> &'static str {
+        match self.missing().len() {
+            _ if self.tools.is_none() => "Checking",
+            0 => "All installed",
+            1 => "1 missing",
+            _ => "Some missing",
+        }
+    }
+
     fn title(&self) -> String {
         if self.is_installing() {
             return "Installing".into();
@@ -98,6 +108,10 @@ impl Shell {
             ProfileState::Connected | ProfileState::Connecting | ProfileState::Lost { .. }
         );
         !works && self.setup.missing().iter().any(|tool| tool.is_needed())
+    }
+
+    pub(super) fn tools_word(&self) -> &'static str {
+        self.setup.word()
     }
 
     pub(super) fn is_covered(&self) -> bool {
@@ -620,7 +634,7 @@ fn tool_row(tool: Tool, state: &ToolState, tokens: &Tokens) -> Control {
         .test_support()
         .role(Role::ListItem)
         .aria_label(format!("{}, {word}", tool.name()))
-        .min_h(px(48.))
+        .min_h(sized(48.))
         .flex()
         .items_center()
         .gap(px(10.))

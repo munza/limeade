@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::{Shell, asking::Ask, menu::Menu, new_profile::New};
 use crate::{
+    layout::sized,
     theme::Tokens,
     widgets::{Control, focused},
 };
@@ -20,6 +21,8 @@ pub(super) enum Dialog {
     New(New),
     /// What it shows is in [`super::setup::Setup`], like the screen that covers the window.
     Tools,
+    /// As above, in [`super::preferences::Preferences`].
+    Settings,
 }
 
 /// The places that the keys go round, in order. Only those that were drawn count.
@@ -117,6 +120,7 @@ impl Shell {
             Some(Dialog::Ask(ask)) => &ask.ring,
             Some(Dialog::New(new)) => &new.ring,
             Some(Dialog::Tools) => self.setup_ring(),
+            Some(Dialog::Settings) => self.settings_ring(),
             None if self.is_covered() => self.setup_ring(),
             None => return self.other_button(window, cx),
         };
@@ -134,6 +138,7 @@ impl Shell {
             Dialog::Ask(ask) => self.render_ask(ask, window, cx),
             Dialog::New(new) => self.render_new_profile(new, window, cx),
             Dialog::Tools => self.render_tools_dialog(window, cx),
+            Dialog::Settings => self.render_preferences(window, cx),
         })
     }
 }
@@ -162,7 +167,7 @@ pub(super) fn frame(
                 .test_support()
                 .role(Role::AlertDialog)
                 .aria_label(title.clone())
-                .w(px(440.))
+                .w(sized(440.))
                 .p(px(18.))
                 .flex()
                 .flex_col()
@@ -174,7 +179,7 @@ pub(super) fn frame(
                 .shadow_lg()
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(sized(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 )
@@ -207,7 +212,7 @@ pub(super) fn choice(
         .aria_label(label.clone())
         .aria_selected(on)
         .px(px(11.))
-        .h(px(28.))
+        .h(sized(28.))
         .flex()
         .items_center()
         .rounded(px(7.))

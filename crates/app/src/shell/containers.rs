@@ -17,7 +17,7 @@ use super::{
     usage,
 };
 use crate::{
-    layout,
+    layout::{self, sized},
     list::Item,
     nav::{Filter, Place},
     theme::Tokens,
@@ -60,7 +60,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let width = Width::of(self.content_width(window));
+        let width = Width::of(
+            self.content_width(window) * layout::TEXT / f32::from(Tokens::of(cx).ui_size),
+        );
         match self.items.get(index) {
             Some(Item::Titles) => Self::render_titles(width, &Tokens::of(cx)),
             Some(Item::Header { project, open }) => {
@@ -96,7 +98,7 @@ impl Shell {
                         row.children(usage_columns(Some(("CPU".into(), "Memory".into()))))
                     })
                     .child(since_column().child("Since"))
-                    .child(div().w(px(84.)).flex_none()),
+                    .child(div().w(sized(84.)).flex_none()),
             )
             .into_any_element()
     }
@@ -321,7 +323,7 @@ impl Shell {
         let field = |label: &'static str| {
             div().flex().gap(px(10.)).child(
                 div()
-                    .w(px(96.))
+                    .w(sized(96.))
                     .flex_none()
                     .text_color(tokens.ink3)
                     .child(label),
@@ -356,7 +358,7 @@ impl Shell {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(15.))
+                                .text_size(sized(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(tree::label(project).to_owned()),
                         )
@@ -491,7 +493,7 @@ fn panel(slice: Slice, tokens: &Tokens) -> Div {
 
 fn columns() -> Div {
     div()
-        .h(px(ROW))
+        .h(sized(ROW))
         .px(px(10.))
         .flex()
         .items_center()
@@ -503,13 +505,16 @@ fn name_column() -> Div {
 }
 
 fn image_column() -> Div {
-    div().w(px(220.)).flex_none()
+    div().w(sized(220.)).flex_none()
 }
 
 fn usage_columns(usage: Option<(String, String)>) -> [Div; 2] {
     let (cpu, memory) = usage.unwrap_or_default();
     let column = |width, text: String| div().w(width).flex_none().flex().justify_end().child(text);
-    [column(usage::CPU, cpu), column(usage::MEMORY, memory)]
+    [
+        column(sized(usage::CPU), cpu),
+        column(sized(usage::MEMORY), memory),
+    ]
 }
 
 /// How many columns fit.
@@ -535,10 +540,10 @@ impl Width {
 }
 
 fn port_column() -> Div {
-    div().w(px(84.)).flex_none()
+    div().w(sized(84.)).flex_none()
 }
 
 fn since_column() -> Div {
     // After numbers that end at the right.
-    div().w(px(68.)).pl(px(8.)).flex_none()
+    div().w(sized(68.)).pl(px(8.)).flex_none()
 }

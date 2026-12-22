@@ -16,8 +16,10 @@ use gpui_kit::{
 use super::{Shell, commands::Group};
 use crate::{
     actions::SHORTCUTS,
+    layout::sized,
     nav::{Filter, Place},
     search::{self, Entry, Goal},
+    settings::{Key, Settings},
     theme::Tokens,
     tree,
 };
@@ -30,6 +32,8 @@ pub(super) enum Overlay {
     /// As they were on opening, so that nothing moves under the user's finger.
     Actions(Entity<CommandState>, Vec<Group>),
     Shortcuts(FocusHandle),
+    /// Names for one of the settings.
+    Pick(Entity<CommandState>, Key),
 }
 
 impl Shell {
@@ -77,9 +81,15 @@ impl Shell {
     }
 
     pub(super) fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.overlay = None;
+        if let Some(Overlay::Pick(_, key)) = self.overlay.take() {
+            return self.picked(key, None, window, cx);
+        }
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn pick(&mut self, key: Key, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.open_palette(|state| Overlay::Pick(state, key), window, cx);
     }
 
     fn searchable(&self) -> Vec<Entry> {
@@ -125,6 +135,10 @@ impl Shell {
                 ("All actions", Self::render_actions(state, groups, cx))
             }
             Overlay::Shortcuts(focus) => ("Shortcuts", render_shortcuts(focus, &tokens)),
+            Overlay::Pick(state, key) => (
+                key.label(),
+                Self::render_names(state, *key, &self.names(*key), cx),
+            ),
         };
         Some(
             div()
@@ -147,7 +161,7 @@ impl Shell {
                         .test_support()
                         .role(Role::Dialog)
                         .aria_label(label)
-                        .w(px(560.))
+                        .w(sized(560.))
                         .max_h(px(480.))
                         .flex()
                         .flex_col()
@@ -203,6 +217,39 @@ impl Shell {
         })
     }
 
+    fn render_names(
+        state: &Entity<CommandState>,
+        key: Key,
+        names: &[SharedString],
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let tokens = Tokens::of(cx);
+        let settings = Settings::of(cx);
+        let now = settings.name(key);
+        let system = names.iter().map(Some);
+        let names: Vec<Option<SharedString>> = [None]
+            .into_iter()
+            .chain(system)
+            .map(Option::<&_>::cloned)
+            .collect();
+        let items = names.iter().map(|name| {
+            let mark = (name.as_ref() == now).then(|| "Now".to_owned());
+            line(name.as_deref().unwrap_or("System"), mark, &tokens)
+        });
+        let command = Command::new(state)
+            .bordered(false)
+            .placeholder(if key == Key::Terminal {
+                "Search terminals"
+            } else {
+                "Search fonts"
+            })
+            .items(items);
+        finish(command, cx, move |this, index, window, cx| {
+            this.overlay = None;
+            this.picked(key, names.get(index.row).cloned(), window, cx);
+        })
+    }
+
     fn render_actions(
         state: &Entity<CommandState>,
         groups: &[Group],
@@ -229,7 +276,7 @@ impl Shell {
     }
 }
 
-/// What both lists share: how a choice and Esc reach the window.
+/// What all lists share: how a choice and Esc reach the window.
 fn finish(
     command: Command,
     cx: &Context<'_, Shell>,
@@ -297,7 +344,7 @@ fn render_shortcuts(focus: &FocusHandle, tokens: &Tokens) -> AnyElement {
         .child(
             div()
                 .pb(px(8.))
-                .text_size(px(15.))
+                .text_size(sized(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Shortcuts"),
         )

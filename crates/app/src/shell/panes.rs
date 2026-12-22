@@ -11,6 +11,7 @@ use gpui_kit::{
 use super::Shell;
 use crate::{
     actions::{ShowPanes, labelled},
+    layout::sized,
     theme::Tokens,
     widgets::{Control, button, icon, icon_button},
 };
@@ -247,7 +248,7 @@ impl Shell {
             .child(
                 div()
                     .flex_none()
-                    .h(px(34.))
+                    .h(sized(34.))
                     .flex()
                     .items_center()
                     .gap(px(7.))

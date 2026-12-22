@@ -15,6 +15,7 @@ use super::{
     dialog::{Dialog, Ring, choice, frame},
     work::{Job, reason},
 };
+use crate::layout::sized;
 use crate::{theme::Tokens, widgets::button};
 
 const APPLE: usize = 7;
@@ -154,7 +155,7 @@ impl Shell {
             line("Name")
                 .child(
                     div()
-                        .w(px(220.))
+                        .w(sized(220.))
                         .child(Input::new(&new.name).aria_label("Name")),
                 )
                 .into_any_element(),
@@ -178,7 +179,7 @@ impl Shell {
                     .child(new.ring.place(first, less, window, &tokens))
                     .child(
                         div()
-                            .w(px(70.))
+                            .w(sized(70.))
                             .flex()
                             .justify_center()
                             .child(size.text(value)),

@@ -13,6 +13,7 @@ use gpui_kit::{
 
 use super::{Shell, dialog::frame, keyboard::Spot};
 use crate::{
+    layout::sized,
     theme::Tokens,
     tree,
     widgets::{button, focused, icon_button},
@@ -508,7 +509,7 @@ fn tool_id(verb: &str, key: &str) -> gpui_kit::ElementId {
 
 fn tools() -> Div {
     div()
-        .w(px(84.))
+        .w(sized(84.))
         .flex_none()
         .flex()
         .justify_end()

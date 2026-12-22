@@ -1,6 +1,18 @@
 //! Sizes from `docs/DESIGN.md`, in logical pixels.
 
 use engine::Port;
+use gpui_kit::{Rems, rems};
+
+/// The size of the interface's text that all sizes here are drawn for.
+pub const TEXT: f32 = 13.;
+/// What the kit draws at that size.
+pub const KIT_TEXT: f32 = 16.;
+
+/// A size that grows with the interface's text.
+#[must_use]
+pub fn sized(at_default: f32) -> Rems {
+    rems(at_default / KIT_TEXT)
+}
 
 pub const SIDEBAR: f32 = 236.0;
 pub const SIDEBAR_MIN: f32 = 200.0;

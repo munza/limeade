@@ -62,6 +62,13 @@ impl LogPane {
 }
 
 impl Shell {
+    /// After the font changed.
+    pub(super) fn remeasure_logs(&self) {
+        for pane in self.logs.values() {
+            pane.list.remeasure();
+        }
+    }
+
     /// Opens the log of the tab in view, and closes those of tabs that are gone.
     pub(super) fn sync_logs(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let tabs = &self.nav.open().tabs;

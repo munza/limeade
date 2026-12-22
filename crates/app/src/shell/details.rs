@@ -9,6 +9,7 @@ use super::{Shell, keyboard::Spot};
 use crate::{
     actions::{Dismiss, labelled},
     layout,
+    layout::sized,
     nav::{Filter, Place},
     theme::Tokens,
     when,
@@ -396,7 +397,7 @@ impl Shell {
 fn field(label: &'static str, tokens: &Tokens) -> Div {
     div().flex().gap(px(10.)).child(
         div()
-            .w(px(76.))
+            .w(sized(76.))
             .flex_none()
             .text_color(tokens.ink3)
             .child(label),

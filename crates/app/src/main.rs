@@ -3,8 +3,7 @@
 use std::process::ExitCode;
 
 use colima_gui::{
-    actions, assets::AppAssets, layout, saved::Saved, settings::Settings, shell::Shell,
-    source::Source, when,
+    actions, assets::AppAssets, layout, saved::Saved, shell::Shell, source::Source, when,
 };
 use engine::{Config, Engine, HostEnv};
 use gpui_kit::{
@@ -20,7 +19,7 @@ fn main() -> ExitCode {
         .init();
     let env = HostEnv::from_process();
     // A broken config must not keep the app from opening. It says what is wrong instead.
-    let (engine, mut notice) = match Engine::discover() {
+    let (engine, notice) = match Engine::discover() {
         Ok(engine) => (Ok(engine), None),
         Err(error) => {
             let fix = error.fix.clone().unwrap_or_default();
@@ -30,16 +29,6 @@ fn main() -> ExitCode {
             )
         }
     };
-    let settings = Settings::load(&Config::path(&env)).unwrap_or_else(|error| {
-        let path = Config::path(&env);
-        notice.get_or_insert_with(|| {
-            format!(
-                "A setting could not be read: {error}. Correct {}",
-                path.display()
-            )
-        });
-        Settings::default()
-    });
     let saved_path = Config::path(&env).with_file_name("state.toml");
     let saved = Saved::load(&saved_path);
     let profile = saved.profile.as_deref().unwrap_or("default");
@@ -59,7 +48,6 @@ fn main() -> ExitCode {
         .run(move |cx| {
             gpui_kit::init(cx);
             actions::init(cx);
-            cx.set_global(settings);
             // The screen it was on may be gone.
             let bounds = saved
                 .window

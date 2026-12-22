@@ -40,6 +40,7 @@ gpui_kit::actions!(
         FollowLogs,
         CopyLines,
         ShowPanes,
+        ShowSettings,
     ]
 );
 
@@ -204,6 +205,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut::new("Show or hide the sidebar", &["cmd-b"], |_| {
         Box::new(ToggleSidebar)
     }),
+    Shortcut::new("Settings", &["cmd-,"], |_| Box::new(ShowSettings)).in_reach(Reach::Everywhere),
     Shortcut::new("Shortcuts", &["cmd-/"], |_| Box::new(ShowShortcuts)).in_reach(Reach::Everywhere),
     Shortcut::new("Quit", &["cmd-q"], |_| Box::new(Quit)).in_reach(Reach::Everywhere),
 ];
@@ -235,7 +237,11 @@ pub fn init(cx: &mut App) {
         }
     }
     cx.set_menus([
-        Menu::new("Colima").items([MenuItem::action("Quit", Quit)]),
+        Menu::new("Colima").items([
+            MenuItem::action("Settings…", ShowSettings),
+            MenuItem::separator(),
+            MenuItem::action("Quit", Quit),
+        ]),
         Menu::new("Container").items([
             MenuItem::action("Start or Stop", StartOrStop),
             MenuItem::action("Restart", Restart),

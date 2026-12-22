@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 
 use super::{Shell, asking::Wanted};
 use crate::{
+    layout::sized,
     nav::Place,
     source::Answer,
     theme::Tokens,
@@ -617,7 +618,7 @@ pub(super) fn reason(error: &EngineError, tokens: &Tokens) -> AnyElement {
 
 pub(super) fn heading(title: String) -> impl IntoElement {
     div()
-        .text_size(px(18.))
+        .text_size(sized(18.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }

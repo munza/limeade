@@ -13,7 +13,7 @@ use gpui_kit::{
     px, svg,
 };
 
-use crate::theme::Tokens;
+use crate::{layout::sized, theme::Tokens};
 
 /// Something to click. Tests can find it by its ID.
 pub(crate) type Control = ObservedElement<Stateful<Div>>;
@@ -61,12 +61,12 @@ pub(crate) fn badge(text: impl Into<SharedString>, tokens: &Tokens) -> Div {
         .bg(tokens.hover)
         .text_color(tokens.ink2)
         .text_size(tokens.label_size())
-        .line_height(px(18.))
+        .line_height(sized(18.))
         .child(text.into())
 }
 
 pub(crate) fn icon(name: impl Into<Icon>) -> Icon {
-    name.into().size(px(15.))
+    name.into().size(sized(15.))
 }
 
 /// A square button with only an icon. `label` is its tooltip and its accessible name.
@@ -82,7 +82,7 @@ pub(crate) fn icon_button(
     div()
         .id(id)
         .test_support()
-        .size(px(26.))
+        .size(sized(26.))
         .flex_none()
         .flex()
         .items_center()
@@ -149,7 +149,7 @@ pub(crate) fn button(
         .aria_label(label.clone())
         .flex_none()
         .px(px(11.))
-        .h(px(28.))
+        .h(sized(28.))
         .flex()
         .items_center()
         .rounded(px(7.))

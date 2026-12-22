@@ -8,6 +8,7 @@ use super::{Shell, sidebar::move_window};
 use crate::{
     actions::{GoBack, GoForward, ToggleSidebar, labelled},
     layout,
+    layout::sized,
     nav::{Place, Tab},
     theme::Tokens,
     widgets::{Control, icon, icon_button, status_mark},
@@ -167,7 +168,7 @@ impl Shell {
             .relative()
             .flex_none()
             .max_w(px(240.))
-            .h(px(30.))
+            .h(sized(30.))
             .flex()
             .items_center()
             .gap(px(8.))

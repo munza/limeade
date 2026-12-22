@@ -10,8 +10,8 @@ use super::{
     keyboard::{Area, Spot},
 };
 use crate::{
-    actions::{ToggleSidebar, labelled},
-    layout,
+    actions::{ShowSettings, ToggleSidebar, labelled},
+    layout::{self, sized},
     nav::{Filter, Place},
     theme::Tokens,
     tree::{self, Row},
@@ -66,6 +66,18 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, |event, window, _| {
                 move_window(event, window)
             })
+            .gap(px(2.))
+            .child(
+                icon_button(
+                    "settings",
+                    IconName::Settings,
+                    labelled("Settings", &ShowSettings),
+                    true,
+                    cx,
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+            )
             .child(
                 icon_button(
                     "hide-sidebar",
@@ -268,7 +280,7 @@ fn row(id: (&'static str, usize), on: bool, indent: Pixels, tokens: &Tokens) -> 
         .role(Role::Button)
         .aria_selected(on)
         .w_full()
-        .h(px(30.))
+        .h(sized(30.))
         .flex()
         .items_center()
         .gap(px(9.))

@@ -11,7 +11,7 @@ mod common;
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use colima_gui::{saved::Saved, theme::Tokens};
+use colima_gui::{saved::Saved, settings::Settings, theme::Tokens};
 use engine::{Ended, ErrorCode, LogUpdate, ProfileState, Progress, Step, Tool};
 use gpui_kit::{
     HeadlessAppContext, WindowAppearance, px, size,
@@ -31,7 +31,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 25] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 29] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -205,6 +205,34 @@ fn main() {
             false,
             &["key:cmd-k", "type:Tools", "key:enter"],
         ),
+        (
+            "settings",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["key:cmd-,"],
+        ),
+        (
+            "fonts",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["key:cmd-,", "Terminal font, System"],
+        ),
+        (
+            "large",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["shop", "shop-server-1"],
+        ),
+        (
+            "large-settings",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["key:cmd-,"],
+        ),
     ];
     for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
@@ -231,6 +259,13 @@ fn main() {
         let fake = Fake::default();
         *fake.tools.borrow_mut() = common::tools(missing, name != "setup-no-homebrew");
         let opening = cx.update(|cx| {
+            if name.starts_with("large") {
+                cx.set_global(Settings {
+                    ui_size: 16,
+                    mono_size: 18,
+                    ..Settings::default()
+                });
+            }
             common::open(
                 size(px(width), px(if width < 1000. { 600. } else { 700. })),
                 saved,

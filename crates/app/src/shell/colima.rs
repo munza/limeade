@@ -13,6 +13,7 @@ use super::{
     work::{heading, page, reason},
 };
 use crate::{
+    layout::sized,
     theme::Tokens,
     widgets::{Control, button, icon_button},
 };
@@ -353,7 +354,7 @@ impl Shell {
                 .child(less)
                 .child(
                     div()
-                        .w(px(70.))
+                        .w(sized(70.))
                         .flex()
                         .justify_center()
                         .child(size.text(value)),
@@ -475,7 +476,7 @@ impl Shell {
 
 fn setting(label: &'static str, tokens: &Tokens) -> Div {
     div()
-        .min_h(px(42.))
+        .min_h(sized(42.))
         .flex()
         .items_center()
         .gap(px(6.))

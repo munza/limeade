@@ -27,3 +27,12 @@
 
 - Tests: write keeps comments and other keys; wrong, missing and broken files behave as above.
 - Row heights follow the interface size, with no cut text at 16 px.
+
+## As built
+
+- **Sizes:** `layout::sized` gives a size that grows with the interface's text. Use it for the height of anything with text in it, not `px`.
+- **Fonts** are read in the background when the dialog opens, and at the start only when one is chosen: it takes about half a second for 700 fonts. A font is fixed-width when its `i` is as wide as its `W`.
+- **Terminals** that are known: Terminal, iTerm, Ghostty, Alacritty, kitty and WezTerm. Finding them is in `engine`, because 12 opens them there.
+- **The file** is looked at every 2 s while the window can be seen, by its date and length. A change shows at once; `colima`, `docker`, `colima_home` and `[[group]]` still need a new start.
+- **Restore defaults** changes only the keys that the file has.
+- A name that is not on the Mac any more stays in the file, since it can come back.

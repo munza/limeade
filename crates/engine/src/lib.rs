@@ -24,6 +24,7 @@ mod query;
 mod run;
 mod sizes;
 mod stats;
+mod terminal;
 mod token;
 mod tools;
 mod wait;
@@ -40,7 +41,7 @@ use tokio::sync::mpsc;
 pub use actions::{Action, Confirmed, Outcome, Plan, Target};
 pub use client::{Client, ContainerDetails, Secret, Variable};
 pub use colima::Profile;
-pub use config::Config;
+pub use config::{Config, ConfigChange, ConfigValue, change_config};
 pub use error::{EngineError, ErrorCode};
 pub use follow::{Ended, LogUpdate};
 pub use group::{Group, Project};
@@ -122,7 +123,17 @@ impl Engine {
     /// Runs each tool once to see whether it works.
     pub async fn tools(&self) -> Tools {
         self.find_again();
-        tools::check(&self.host()).await
+        let host = self.host();
+        tools::check(&host, host.check_timeout).await
+    }
+
+    /// The names of the terminal programs on this Mac that a shell can open in.
+    #[must_use]
+    pub fn terminals(&self) -> Vec<String> {
+        let found = self.found.read().unwrap_or_else(PoisonError::into_inner);
+        let home = found.env.home.clone();
+        drop(found);
+        terminal::installed(&home)
     }
 
     /// Installs what is missing with Homebrew. The work goes on when the receiver is dropped.
