@@ -1,32 +1,119 @@
-# Limeade
+<div align="center">
+  <img src="docs/design/logo/icon.svg" width="128" alt="Limeade logo">
+  <h1>Limeade</h1>
+  <p>See and manage what runs in <a href="https://github.com/abiosoft/colima">Colima</a>, from a Mac app or the terminal.</p>
+</div>
 
-A desktop app and a command line tool for [Colima](https://github.com/abiosoft/colima) on Macs with Apple silicon.
+- **Grouped by project.** Containers, volumes, images and networks are listed under their Compose project, and worktrees under the project they were made from.
+- **Problems stand out.** Restart loops, unhealthy containers and failed exits each have their own mark.
+- **Careful with data.** Removing a container never removes its volumes, and volumes that may hold data warn first.
+- **Two programs.** `Limeade.app` for the desktop, and `limeade` for people, scripts and AI agents in a terminal.
 
-- `Limeade.app` shows containers, volumes, images and networks by project. `limeade-app` starts it from a terminal.
-- `limeade` does the same in a terminal, for people, scripts and AI agents.
+## Install
 
-## Install with Nix
+You need a Mac with Apple silicon. If Colima or Docker's command line is missing, the app says so when it opens and can install them with Homebrew.
 
-From a checkout:
+### With Nix
 
 ```sh
+git clone https://github.com/munza/limeade.git
+cd limeade
 nix profile install .
 ```
 
-This adds `limeade`, `limeade-app` and `Applications/Limeade.app`. In a flake for nix-darwin or home-manager, add this repository as an input and use `packages.aarch64-darwin.default`, or `overlays.default` for `pkgs.limeade`.
+This installs `limeade`, `limeade-app`, which opens the app from a terminal, and `Applications/Limeade.app`.
 
-## Install with Homebrew
+For nix-darwin or home-manager, add this repository as a flake input. Use `packages.aarch64-darwin.default`, or `overlays.default` for `pkgs.limeade`.
 
-`packaging/limeade.rb` is the template of a formula that builds from source. A prebuilt app would need a certificate from Apple, or macOS blocks it.
+### Without installing
 
-For each release:
+```sh
+nix develop -c just app
+open target/release/Limeade.app
+```
 
-1. Tag the version of `Cargo.toml`, push the tag, and download its source archive.
-2. Fill in the formula: `just formula <homepage> <url of the archive> <the downloaded archive>`.
+To keep it, copy `Limeade.app` to Applications.
+
+Homebrew is not available yet. See [Release](#release).
+
+## Use the app
+
+1. Open Limeade. If Colima is stopped, start it from there.
+2. Pick **Containers**, **Volumes**, **Images** or **Networks** at the top left, and a project below them.
+3. Click a container for its details, or double-click it to open its logs and stats in a tab.
+
+**Clean up:** the broom at the top right lists what is unused in the open section. Nothing is ticked at first, and nothing goes before you confirm.
+
+**Colima itself:** click the profile at the bottom left for a menu. From there you can switch profiles, or open this one to start, stop or resize it and see what fills its disk.
+
+### Shortcuts
+
+| Key                | Action                                            |
+| ------------------ | ------------------------------------------------- |
+| `⌘P`               | Search everything                                 |
+| `⌘K`               | All actions for the current container and project  |
+| `⌘1` to `⌘4`       | Containers, Volumes, Images, Networks             |
+| `↑` `↓` `←` `→`    | Move around                                       |
+| `↩`                | Show details; again to open the logs              |
+| `⌘L`, `⌘T`, `⌘O`   | Logs, shell, open the port in a browser           |
+| `⌘R`, `⌘.`         | Restart; start or stop                            |
+| `⌘,`, `⌘/`         | Settings; all shortcuts                           |
+
+## Use the command line
+
+```sh
+limeade ps                      # all containers
+limeade ps --problems           # only those that loop, are unhealthy or failed
+limeade logs shop/server -f     # follow a log, through restarts
+limeade up shop                 # Compose up, from any folder
+limeade volumes --removable     # volumes that can be made again
+limeade disk                    # what fills the disk
+```
+
+`limeade --help` lists every command, and `limeade <command> --help` explains one.
+
+**For scripts and AI agents:**
+
+- `--json` prints one JSON object, also when a command fails.
+- Without a terminal it never waits for an answer. A removal first returns what would go and a token, and only happens when it is run again with `--confirm <token>`.
+- Volumes that may hold data can only be deleted by a person at a terminal, who types the name.
+
+## Settings
+
+`⌘,` has the theme, fonts and the terminal for shells. They are saved in `~/.config/limeade/config.toml`, which can also hold:
+
+```toml
+# Volumes that can be made again, by name
+rebuildable = ["-venv$", "node[-_]modules$"]
+
+# Show some projects under another one. `ticket` becomes the name.
+[[group]]
+project_pattern = "^shop-pr-(?<ticket>.+)$"
+parent = "shop"
+```
+
+Projects named `<parent>-wt-<name>` are nested without any settings. Restart the app after changing these two.
+
+The app opens the Colima profile you used last. The command line reads `default`, unless you add `--profile <name>` or set `LIMEADE_PROFILE`.
+
+## Develop
+
+Run `direnv allow` once, or `nix develop`, and then:
+
+| Command            | What it does                                      |
+| ------------------ | ------------------------------------------------- |
+| `just run`         | Build and open the app                            |
+| `just cli ps`      | Run the command line tool                         |
+| `just gate`        | Format, lint and test. Must pass before a commit  |
+
+The code is in `crates/`: `engine` talks to Docker and Colima and holds the safety rules, and `app` and `cli` are built on it. Start with [the plan](docs/PLAN.md), [the design](docs/DESIGN.md) and [the features](docs/features/README.md).
+
+### Release
+
+`packaging/limeade.rb` is a template for a Homebrew formula that builds from source. It needs a public address for the source:
+
+1. Tag the version in `Cargo.toml`, push the tag, and download its source archive.
+2. Run `just formula <homepage> <url of the archive> <the downloaded archive>`.
 3. Copy `target/limeade.rb` to `Formula/limeade.rb` in a repository named `homebrew-<tap>`.
 
-Then `brew install <owner>/<tap>/limeade` installs both programs, and says how to put the app in Applications.
-
-## Build
-
-`direnv allow`, or `nix develop`, and then `just` lists the commands. `just app` builds `target/release/Limeade.app`.
+Then `brew install <owner>/<tap>/limeade` works.
