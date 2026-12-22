@@ -8,6 +8,7 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, InteractiveElement, IntoElement,
     MouseButton, ParentElement, PathPromptOptions, StatefulInteractiveElement, Styled, Window,
     accesskit::Role, base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
+    svg,
 };
 
 use super::{
@@ -17,6 +18,7 @@ use super::{
     work::{Mark, heading, log_box, reason, step_row},
 };
 use crate::{
+    assets,
     layout::{self, sized},
     theme::Tokens,
     widgets::{Control, badge, button, icon, icon_button, link},
@@ -347,6 +349,14 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .gap(px(14.))
+                            .child(
+                                svg()
+                                    .path(assets::MARK)
+                                    .size(sized(64.))
+                                    // The drawing has a margin of its own.
+                                    .ml(sized(-8.))
+                                    .text_color(tokens.brand),
+                            )
                             .child(heading(title.into()))
                             .child(div().text_color(tokens.ink2).child(about))
                             .children(self.render_tools(window, cx)),

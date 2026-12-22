@@ -9,8 +9,39 @@ watch:
 cli *args:
     @cargo run --quiet -p limeade -- {{args}}
 
-run:
-    cargo run -p limeade-app
+# The app from its bundle, because macOS takes the icon and the name from there
+run: (bundle "debug" "dev")
+    target/debug/Limeade.app/Contents/MacOS/limeade-app
+
+# Build `target/release/Limeade.app`, to copy to Applications
+app: (bundle "release" "release")
+
+[private]
+bundle folder profile:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p limeade-app --locked --profile {{profile}}
+    version=$(cargo pkgid -p limeade-app | sed 's/.*[#@]//')
+    contents=target/{{folder}}/Limeade.app/Contents
+    mkdir -p "$contents/MacOS" "$contents/Resources"
+    # A new file each time: macOS can refuse a signed program that was written over.
+    rm -f "$contents/MacOS/limeade-app"
+    cp target/{{folder}}/limeade-app "$contents/MacOS/"
+    # Nix links its own copy of what macOS has too, and that copy can be cleaned up.
+    /usr/bin/otool -L "$contents/MacOS/limeade-app" | awk '/\/nix\/store\/.*libiconv/ {print $1}' | while read -r library; do
+        /usr/bin/install_name_tool -change "$library" /usr/lib/libiconv.2.dylib "$contents/MacOS/limeade-app" 2>/dev/null
+    done
+    if /usr/bin/otool -L "$contents/MacOS/limeade-app" | grep /nix/store; then
+        echo "The app still needs these files of Nix" >&2
+        exit 1
+    fi
+    cp docs/design/logo/Limeade.icns "$contents/Resources/"
+    cp crates/app/Info.plist "$contents/Info.plist"
+    for key in CFBundleShortVersionString CFBundleVersion; do
+        /usr/bin/plutil -replace "$key" -string "$version" "$contents/Info.plist"
+    done
+    # For this Mac only. Giving it to others needs a certificate from Apple.
+    /usr/bin/codesign --force --sign - target/{{folder}}/Limeade.app
 
 fix:
     cargo fmt --all

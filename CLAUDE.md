@@ -10,6 +10,7 @@ Run everything inside the Nix shell (`direnv allow` once, or prefix with `nix de
 - `just live`: tests that read the running Colima engine. Never let them change it.
 - `just live-write`: tests that create, change and remove their own containers, labelled `limeade.test`.
 - `just cli <args>`: the command line tool, for example `just cli ps --problems`.
+- `just app`: builds `target/release/Limeade.app`, with the icon from `docs/design/logo`.
 - `just run`, `just watch`, `just fix`
 
 ## Rules
