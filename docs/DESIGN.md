@@ -6,11 +6,11 @@ The working mockup is `docs/design/mockup.html`. Open it in a browser. Its names
 
 ## Structure
 
-| Level     | What it is                                            | Borrowed from          |
-| --------- | ----------------------------------------------------- | ---------------------- |
-| **Section** | One vertical tab: Containers, Volumes, Images, Networks; or Colima | An editor's views |
-| **Tab**   | One container, or a list such as Volumes              | A browser's tabs |
-| **Pane**  | Logs, Stats or Details inside a container's tab       | A terminal's panes            |
+| Level       | What it is                                                         | Borrowed from          |
+| ----------- | ------------------------------------------------------------------ | ---------------------- |
+| **Section** | One vertical tab: Containers, Volumes, Images, Networks; or Colima | An editor's views         |
+| **Tab**     | One container, or a list such as Volumes                           | A browser's tabs |
+| **Pane**    | Logs, Stats or Details inside a container's tab                    | A terminal's panes            |
 
 - Each section has one tab bar. The **Containers** bar holds the open containers of every project, and picking a project never changes it. Going to another section and back returns to the same tab.
 - The first tab is always the list. Picking a project goes to it and filters it.
@@ -83,26 +83,26 @@ The working mockup is `docs/design/mockup.html`. Open it in a browser. Its names
 1. **Status and links carry colour.** The frame, buttons and selection are neutral. Logs and charts are content and may use colour.
 2. **Status has a shape too:** solid dot running, spinning arc looping, thick ring unhealthy, thin ring stopped.
 3. A looping container's log is divided at each exit, with the exit code and how long it ran.
-4. Only rebuildable volumes have checkboxes. Volumes that may hold data are removed one at a time, by typing the name.
+4. Everything unused has a checkbox. Volumes that may hold data show a warning before they are removed, and "Select all" leaves out what looks like a database.
 5. Destructive dialogs list the exact items and focus Cancel.
 6. Environment values stay hidden until clicked.
 
 ## Tokens
 
-| Token      | Dark      | Light     | Use                        |
-| ---------- | --------- | --------- | -------------------------- |
-| `chrome`   | `#0f1111` | `#ecefed` | Sidebar, tab bar           |
-| `pane`     | `#161818` | `#ffffff` | Panes, dialogs             |
-| `raise`    | `#212424` | `#ffffff` | Selected row and tab       |
-| `line`     | `#262929` | `#dadfdc` | Borders                    |
-| `focus`    | `#5b6260` | `#8d9693` | Border of the focused pane |
-| `ink`      | `#eceeed` | `#171a19` | Main text                  |
-| `ink2`     | `#a0a6a4` | `#565e5b` | Secondary text             |
-| `ink3`     | `#868e8b` | `#626a67` | Labels, times              |
-| `run`      | `#5fc98b` | `#1c8a4c` | Running                    |
-| `warn`     | `#eab054` | `#8f5c00` | Restart loop               |
-| `bad`      | `#f0806f` | `#bb3a28` | Unhealthy, errors, delete  |
-| `link`     | `#8ab8ea` | `#1f63a8` | Ports, links, charts       |
+| Token    | Dark      | Light     | Use                        |
+| -------- | --------- | --------- | -------------------------- |
+| `chrome` | `#0f1111` | `#ecefed` | Sidebar, tab bar           |
+| `pane`   | `#161818` | `#ffffff` | Panes, dialogs             |
+| `raise`  | `#212424` | `#ffffff` | Selected row and tab       |
+| `line`   | `#262929` | `#dadfdc` | Borders                    |
+| `focus`  | `#5b6260` | `#8d9693` | Border of the focused pane |
+| `ink`    | `#eceeed` | `#171a19` | Main text                  |
+| `ink2`   | `#a0a6a4` | `#565e5b` | Secondary text             |
+| `ink3`   | `#868e8b` | `#626a67` | Labels, times              |
+| `run`    | `#5fc98b` | `#1c8a4c` | Running                    |
+| `warn`   | `#eab054` | `#8f5c00` | Restart loop               |
+| `bad`    | `#f0806f` | `#bb3a28` | Unhealthy, errors, delete  |
+| `link`   | `#8ab8ea` | `#1f63a8` | Ports, links, charts       |
 
 - **Type:** by default the system font at 13 px, with labels 1 px smaller. Logs and IDs use the system monospaced font at 12 px. Settings allow 12 to 16 px for the interface and 10 to 18 px for the terminal font.
 - **Sizes:** sidebar 236 (200 to 400), details sidebar 288, tab bar 46, tab 30, sidebar row 30, list row 42, pane header 34, gap between panes 8.
@@ -112,41 +112,41 @@ The working mockup is `docs/design/mockup.html`. Open it in a browser. Its names
 
 Checked in the source of the pinned versions, GPUI 0.3.0 and GPUI Kit 1.1.0. Nothing has been built yet.
 
-| Part                      | Use                                                                          |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| Tabs in the window's top  | `TitlebarOptions` with `traffic_light_position`; our own 46 px row, because the kit's `TitleBar` is 34 px |
-| Tabs                      | `TabBar` with `on_reorder`, `context_menu`, `track_scroll`; status in `Tab::prefix` |
-| Sidebar                   | `SidebarMenuItem` with `icon`, `suffix`, `active`                            |
-| Panes                     | `resizable`; the kit's `dock` only if panes must be dragged between places   |
-| Search and actions        | `Command` with `CommandGroup`                                                |
-| Lists and logs            | `uniform_list`, or the kit's `virtual_list` for wrapped log lines            |
-| Charts                    | The kit's `area_chart`                                                       |
-| Light and dark            | `Theme::sync_system_appearance`, with the tokens above                       |
+| Part                     | Use                                                                                                       |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Tabs in the window's top | `TitlebarOptions` with `traffic_light_position`; our own 46 px row, because the kit's `TitleBar` is 34 px |
+| Tabs                     | `TabBar` with `on_reorder`, `context_menu`, `track_scroll`; status in `Tab::prefix`                       |
+| Sidebar                  | `SidebarMenuItem` with `icon`, `suffix`, `active`                                                         |
+| Panes                    | `resizable`; the kit's `dock` only if panes must be dragged between places                                |
+| Search and actions       | `Command` with `CommandGroup`                                                                             |
+| Lists and logs           | `uniform_list`, or the kit's `virtual_list` for wrapped log lines                                         |
+| Charts                   | The kit's `area_chart`                                                                                    |
+| Light and dark           | `Theme::sync_system_appearance`, with the tokens above                                                    |
 
 ## Shortcuts
 
 Everything works without a mouse. `⌘/` shows this list in the app, tooltips and the action list show each shortcut.
 
-| Key                    | Action                                                          |
-| ---------------------- | --------------------------------------------------------------- |
-| `⌘P`                   | Search containers, projects, volumes, images and networks       |
-| `⌘K`                   | Actions: for the current container, then its project, then app  |
-| `⌘1` to `⌘4`           | Containers, Volumes, Images, Networks                           |
-| `⌘[` and `⌘]`          | Back and forward                                                |
-| `⌃1` to `⌃9`           | Go to tab                                                       |
-| `⇧⌘[` and `⇧⌘]`, `⌃⇥`  | Previous and next tab                                           |
-| `⌘W`                   | Close tab                                                       |
-| `↑` `↓`                | Move in the sidebar, list or details; scroll logs               |
-| `←` `→`                | Move between sidebar, list and details; fold and unfold         |
-| `↩`                    | Show a container's details; again to open its logs              |
-| `Space`                | Tick a volume, image or network                                 |
-| `Esc`                  | Close details, a menu or a dialog                               |
-| `⌘L`, `⌘T`, `⌘O`       | Logs, shell, open port                                          |
-| `⌘R`, `⌘.`             | Restart; start or stop                                          |
-| `⌘⌫`                   | Remove a stopped container, after a confirmation                |
-| `⇧⌘C`                  | Copy the container's ID                                         |
-| `⌘F`, `⌘0`             | Filter logs; show all panes                                     |
-| `⌘B`, `⌘,`, `⌘/`       | Sidebar; settings; shortcuts                                    |
+| Key                   | Action                                                         |
+| --------------------- | -------------------------------------------------------------- |
+| `⌘P`                  | Search containers, projects, volumes, images and networks      |
+| `⌘K`                  | Actions: for the current container, then its project, then app |
+| `⌘1` to `⌘4`          | Containers, Volumes, Images, Networks                          |
+| `⌘[` and `⌘]`         | Back and forward                                               |
+| `⌃1` to `⌃9`          | Go to tab                                                      |
+| `⇧⌘[` and `⇧⌘]`, `⌃⇥` | Previous and next tab                                          |
+| `⌘W`                  | Close tab                                                      |
+| `↑` `↓`               | Move in the sidebar, list or details; scroll logs              |
+| `←` `→`               | Move between sidebar, list and details; fold and unfold        |
+| `↩`                   | Show a container's details; again to open its logs             |
+| `Space`               | Tick a volume, image or network                                |
+| `Esc`                 | Close details, a menu or a dialog                              |
+| `⌘L`, `⌘T`, `⌘O`      | Logs, shell, open port                                         |
+| `⌘R`, `⌘.`            | Restart; start or stop                                         |
+| `⌘⌫`                  | Remove a stopped container, after a confirmation               |
+| `⇧⌘C`                 | Copy the container's ID                                        |
+| `⌘F`, `⌘0`            | Filter logs; show all panes                                    |
+| `⌘B`, `⌘,`, `⌘/`      | Sidebar; settings; shortcuts                                   |
 
 - The current container is the open tab, the focused row, or the one in the details sidebar, in that order.
 - `⌘1` to `⌘4` always open the section's list. Pressed again there, they go to All projects.
