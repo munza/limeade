@@ -21,7 +21,7 @@
 
 ## After Down
 
-No container carries the project's labels any more, so the app remembers them in `state.toml`, per profile: project, folder, files and env files. Save them whenever a project is seen.
+No container carries the project's labels any more, so the engine remembers them in `projects.toml`, per profile: project, folder, files and env files. Save them whenever a project is seen, by the app or the CLI, and only when they changed.
 
 - The project stays in the sidebar with 0 containers, and **Compose up**. Its open tabs close.
 - **Forget project** removes it from the list. It appears only for a project with no containers.
@@ -31,7 +31,7 @@ No container carries the project's labels any more, so the app remembers them in
 ## Output
 
 - A panel between the project panel and the list: spinner, then a check or an error, and a summary such as "admin did not start". It stays until closed, also after going elsewhere and back.
-- One run at a time per project; both buttons are off meanwhile. Other projects can run.
+- One run at a time per project, across the app and the CLI, through the project's lock; both buttons are off meanwhile. Other projects can run.
 - Keep the last 2,000 lines. Remove ANSI codes.
 - **Cancel** sends an interrupt, waits 10 s, then ends the process. The list shows what is really there.
 - Up and Down are not available for **No project** and **Shared**.
@@ -42,6 +42,10 @@ No container carries the project's labels any more, so the app remembers them in
 - **System:** write a small `.command` file with mode 700 in the app's temporary folder and open it. macOS then uses the default terminal. Delete it after it has started. Quote every value.
 - Off for a stopped container. If the image has no shell, the terminal shows Docker's message.
 - Needs only the Docker command line, not Compose.
+
+## CLI
+
+`up <project>`, `down <project>` (two steps, 13) and `forget <project>`. Compose's output goes to stderr. There is no `shell` command: `docker exec` does that.
 
 ## Acceptance
 

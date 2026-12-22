@@ -28,6 +28,10 @@
 - **Remove** appears in the project's header once something is ticked, and acts on that project's ticks only.
 - Read each item again right before deleting it. Never use force for a volume or an image. Report each failure and go on.
 
+## CLI
+
+`volumes`, `images` and `networks`, with the same statuses, and `rm` for each. Removal is two steps (13). A likely-data or unknown volume is refused without a terminal. `--removable` lists only what can be removed in bulk.
+
 ## Sizes
 
 Volume sizes come only from `/system/df`. It can take many seconds, so list first with "…" for the size, then fill in. Ask only for volumes when that is all you need, keep the result for 5 minutes, and never run 2 at once.

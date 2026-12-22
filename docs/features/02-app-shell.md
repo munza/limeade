@@ -16,6 +16,10 @@
 - **Hide:** `⌘B`. The traffic lights stay clear of the tabs.
 - Until volumes, images and networks exist (10), leave those sections out rather than showing empty ones.
 
+## Shared with the CLI
+
+Grouping, nesting, status and sort order are in `engine::model`. History, tabs, folds and widths are in `app`. This feature also adds the worktree's `parent` and `ticket` to `colimactl ps` and `colimactl projects`.
+
 ## Config
 
 A worktree's parent is set in `config.toml`:

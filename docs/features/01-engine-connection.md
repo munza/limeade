@@ -2,7 +2,9 @@
 
 **Goal:** the engine finds Colima, connects to one profile, and keeps a correct snapshot of its containers.
 
-**Design:** `PLAN.md`, Architecture and Finding Colima.
+**Design:** `PLAN.md`, Architecture, Several programs at once, and Finding Colima.
+
+`engine` is an async library that starts no runtime. It offers one read (`snapshot`), for a CLI call, and a watched one (`watch`), for the app and a later TUI.
 
 ## Behaviour
 
@@ -34,12 +36,22 @@ In `Lost`, keep the last snapshot with its time and retry after 1, 2, 4, 8 and t
 
 ## Restart loop
 
-`restarting` now, or at least 3 unplanned exits in 10 minutes. Count `die` events, leaving out those that follow a stop, kill or restart the app or the CLI asked for (a `kill` event comes just before). The app starts with no history, so on connect use `restarting` only.
+`restarting` now, or at least 3 unplanned exits in 10 minutes. Each container has `loop`: `yes`, `possible` or `no`.
+
+**While watching:** count `die` events, leaving out those that follow a stop, kill or restart the app or the CLI asked for (a `kill` event comes just before). `possible` is not used after 10 minutes of watching.
+
+**On connect, and for a single CLI call,** there is no history. Docker's own is too short: it keeps 256 events, and health checks can fill that in 2 minutes. So:
+
+- `yes`: `restarting` now.
+- `possible`: running, started less than 2 minutes ago, with a restart count of 3 or more. Docker waits at most 1 minute between restarts, so a looping container is always in one of these two. Inspect only containers this young to read the count.
+- Show `possible` in words, never as the loop mark.
 
 ## Acceptance
 
 - `just live` lists the same IDs as `docker ps -a`.
 - With a fake socket: closing it gives `Lost`, keeps the old list, and reconnects without a restart.
 - Works with an empty environment, as when opened from Finder.
+- `engine` builds and tests without GPUI, and `snapshot` returns without leaving a stream or task behind.
+- Tests cover `loop` with and without history, including a container caught in its short running moment.
 - A stopped profile and a missing `colima` each give their own state, with no error dialog.
 - The list is right after 1,000 events in 1 s, with at most 2 list calls a second.

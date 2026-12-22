@@ -27,7 +27,7 @@ Facts below are from the source of Colima 0.10.3.
 
 - **Check first:** the exact format of these lines when the output is not a terminal.
 - **Stop** and **Restart** ask first and list the running containers. Restart is a stop and a start.
-- One start or stop at a time per profile. Closing the app does not cancel it. When opened again, the app reads the real state.
+- One start or stop at a time per profile, across the app and the CLI, through the profile's lock. If another program holds it, say what is running. Closing the app does not cancel it. When opened again, the app reads the real state.
 
 ## Did not start
 
@@ -49,7 +49,7 @@ A bar above the list: what happened, the time of the last read, **Try now** and 
 
 ## Settings
 
-CPUs, memory (GB) and disk. Changes wait until **Restart to apply**, or **Save** when stopped (kept in the app, and passed at the next start). Disk can only grow. Processor cannot change after creation. Show the socket path from `colima status`.
+CPUs, memory (GB) and disk. Changes wait until **Restart to apply**, or **Save** when stopped (kept in `profiles.toml`, and passed at the next start by whichever program does it). Disk can only grow. Processor cannot change after creation. Show the socket path from `colima status`.
 
 ## New profile
 
@@ -66,9 +66,14 @@ CPUs, memory (GB) and disk. Changes wait until **Restart to apply**, or **Save**
 - List the running containers it stops and the number and size of volumes. If the profile is stopped, say that its contents could not be read.
 - Afterwards, select another profile. The last one cannot be deleted.
 
+## CLI
+
+`profile start`, `stop`, `restart`, `create` and `delete`. Steps go to stderr. `stop`, `restart` and `delete` are two steps (13), and list the running containers. Deleting data needs the name typed at a terminal. `create` always passes `--activate=false`.
+
 ## Acceptance
 
 - With a fake `colima`: every row of both tables, a slow start, a start that fails and then works, and output with no known text.
 - A test proves that `--data` is passed only after the name was typed, and that Keep data is not offered when `disk_formatted` is missing or false.
 - Works when opened from Finder.
+- Two programs that start one profile at the same time run `colima start` once.
 - By hand, with the user's agreement: create, start, stop and delete a throwaway profile, both with and without its data. The user's Docker context is the same afterwards.

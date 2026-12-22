@@ -20,6 +20,10 @@
 
 Stopped: the old logs stay, and stats say "Start it to see CPU and memory". Looping: "It exits too soon to measure".
 
+## CLI
+
+Adds `logs --follow` and `stats`. Reading and splitting log streams, including TTY ones, comes from 13; this feature adds batches, limits and colours for the app.
+
 ## Acceptance
 
 - 10,000 lines a second for 1 minute: the UI responds within 100 ms, and memory is flat after 50,000 lines.

@@ -123,18 +123,6 @@ Checked in the source of the pinned versions, GPUI 0.3.0 and GPUI Kit 1.1.0. Not
 | Charts                    | The kit's `area_chart`                                                       |
 | Light and dark            | `Theme::sync_system_appearance`, with the tokens above                       |
 
-## Needs a change in the plan
-
-The `[[group]]` config in `PLAN.md` matches worktrees but does not say which project they belong to. It needs one more key, for example `parent = "shop"`.
-
-`PLAN.md` also needs the settings in its config section: theme, both fonts and both sizes. `terminal` is already there.
-
-The additions above also need:
-
-- The app must remember each project's name and Compose file paths, because after Down no container carries the labels. This is the only state the app keeps that Docker does not have.
-- Installing with Homebrew, creating and deleting profiles, and the disk breakdown are not in the plan's steps.
-- Check on a throwaway profile that `colima delete` without `--data` keeps the data and that a new profile with the same name gets it back. This comes from the source of Colima 0.10.3 and was not tested.
-
 ## Shortcuts
 
 Everything works without a mouse. `⌘/` shows this list in the app, tooltips and the action list show each shortcut.

@@ -23,6 +23,10 @@
 - Read when the page opens, and on **Refresh**. Show the page at once, with a spinner in this part only.
 - A stopped profile shows the size of its disk and "Start it to see what uses it".
 
+## CLI
+
+`disk`, with the same rows. The sums are made in `engine`.
+
 ## Acceptance
 
 - Unit tests on a recorded reply, including shared layers, missing sizes (`-1` means unknown) and empty lists.

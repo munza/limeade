@@ -24,6 +24,10 @@
 
 `Start(ids)`, `Stop(ids)`, `Restart(ids)`, `Remove(id)`. Each returns one result per container.
 
+## CLI
+
+`start`, `stop`, `restart` and `rm`, for containers or `--project <name>`. `rm` is two steps (13). The unnamed volume warning is in the result of the first step.
+
 ## Acceptance
 
 - Live tests on labelled containers cover all 4, including a port conflict and an image that exits at once.

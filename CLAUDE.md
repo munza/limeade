@@ -1,6 +1,6 @@
 # colima-gui
 
-macOS desktop app for Colima, in Rust with GPUI. The plan is in `docs/PLAN.md`. **To build a feature, start at `docs/features/README.md`**: it lists the features in order, each with a spec, and says how to pick one up.
+macOS desktop app (GPUI) and command line tool for Colima, in Rust, on one shared `engine` library. The plan is in `docs/PLAN.md`. **To build a feature, start at `docs/features/README.md`**: it lists the features in order, each with a spec, and says how to pick one up.
 
 ## Commands
 
@@ -14,7 +14,8 @@ Run everything inside the Nix shell (`direnv allow` once, or prefix with `nix de
 
 - **Never touch real containers or volumes from a test.** Tests that write create their own objects, labelled `colima-gui.test`, and delete only those.
 - **Never call a Docker prune endpoint, and never remove a volume as a side effect** of removing a container or project.
-- `engine` has no UI code. `app` never calls Docker or runs a process itself.
+- `engine` has no UI code and holds every safety rule. `app` and `cli` never call Docker or run a process themselves, and the app never runs the CLI.
+- Each engine feature ships with its CLI commands. The CLI never waits for an answer without a terminal, and never prints environment values.
 - No blocking work on the UI thread. Channels are bounded.
 - Errors reach the user with what failed and what to do. No `unwrap`, `expect` or `panic!` outside tests.
 - To silence a lint, use `#[expect(lint, reason = "...")]` on the smallest item. Do not loosen the workspace lints to get a build through.

@@ -7,7 +7,7 @@ One spec per feature, each small enough to plan and build in one session. No app
 1. Take the first feature below that is **Ready** and whose dependencies are **Done**.
 2. Read `CLAUDE.md`, `docs/PLAN.md`, the spec, and the parts of `docs/DESIGN.md` it names. Open `docs/design/mockup.html` in a browser and try the feature there. `⌘K`, then "show", opens the failure states.
 3. Write a short plan: types, commands, files, tests. Get it approved before writing code.
-4. Build the engine part with its tests first, then the UI.
+4. Build the engine part with its tests first, then its CLI commands, then the UI. Logic that a TUI would also need goes in `engine`, not in `app`.
 5. Finish when every acceptance point holds and `just gate` passes. Set the status here to **Done** in the same commit.
 
 If documents disagree: `CLAUDE.md`, then the safety rules in `PLAN.md`, then the spec, then `DESIGN.md`, then the mockup. Fix the one that is wrong. The mockup's names, numbers, timings and log lines are samples.
@@ -19,6 +19,7 @@ A claim marked **Check first** was not tested. Test it before building on it.
 | #   | Feature                                                  | Plan phase | Needs  | Status |
 | --- | -------------------------------------------------------- | ---------- | ------ | ------ |
 | 01  | [Engine and connection](01-engine-connection.md)         | 1          | none   | Ready  |
+| 13  | [Command line tool](13-cli.md)                           | 1b         | 01     | Ready  |
 | 02  | [App shell and navigation](02-app-shell.md)              | 2          | 01     | Ready  |
 | 03  | [Container lists and details](03-containers.md)          | 2          | 02     | Ready  |
 | 04  | [Container actions](04-container-actions.md)             | 3          | 03     | Ready  |
@@ -31,11 +32,11 @@ A claim marked **Check first** was not tested. Test it before building on it.
 | 11  | [Disk use](11-disk-use.md)                               | 6          | 07, 10 | Ready  |
 | 12  | [Compose and shell](12-compose-shell.md)                 | 7          | 04, 08 | Ready  |
 
-Version 1 is 01 to 09. Status is **Ready**, **In progress** or **Done**.
+The table is in build order; the numbers are only names. Version 1 is 01 to 09 and 13. A TUI and agent workflows come later (`PLAN.md`, phases 9 and 10) and have no spec yet. Status is **Ready**, **In progress** or **Done**.
 
 ## Shared rules
 
-- **Engine boundary:** the app sends a `Command` and gets a result, and draws from the latest `Snapshot`. It never calls Docker, runs a process or reads Colima's files.
+- **Engine boundary:** a front end (the app, the CLI, later a TUI) sends a `Command` and gets a result, and draws from the latest `Snapshot`. It never calls Docker, runs a process or reads Colima's files.
 - **Every command names its profile.** A result for a profile that is no longer selected updates that profile only, never the visible one.
 - **Errors** carry what failed, why if known, and what to do. Keep the raw text for **Show log**. Never show a bare "error 500".
 - **Processes** are started from an absolute path with an argument list, never through a shell. Set `PATH` and `COLIMA_HOME`, and remove `DOCKER_CONTEXT`. Set `DOCKER_HOST` to the selected profile's socket for `docker`, because an inherited value would send the command to another engine.
