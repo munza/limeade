@@ -95,12 +95,12 @@ impl Drop for Watch {
 }
 
 /// Where to connect, or why not.
-enum Target {
+pub(crate) enum Target {
     Socket(PathBuf),
     None(ProfileState),
 }
 
-async fn target(host: &Host, profile: &str) -> Result<Target, EngineError> {
+pub(crate) async fn target(host: &Host, profile: &str) -> Result<Target, EngineError> {
     let colima = match Colima::new(host) {
         Ok(colima) => colima,
         Err(error) if error.code == ErrorCode::ToolMissing => {
@@ -108,7 +108,10 @@ async fn target(host: &Host, profile: &str) -> Result<Target, EngineError> {
         }
         Err(error) => return Err(error),
     };
-    let profiles = colima.list().await?;
+    // Each takes about half a second, so ask both at once. The socket's error only matters if the
+    // profile turns out to be running.
+    let (profiles, socket) = tokio::join!(colima.list(), colima.socket(profile));
+    let profiles = profiles?;
     let Some(found) = profiles.into_iter().find(|found| found.name == profile) else {
         return Ok(Target::None(ProfileState::NoProfile));
     };
@@ -120,7 +123,7 @@ async fn target(host: &Host, profile: &str) -> Result<Target, EngineError> {
     if !found.is_running() {
         return Ok(Target::None(ProfileState::Stopped));
     }
-    colima.socket(profile).await.map(Target::Socket)
+    socket.map(Target::Socket)
 }
 
 fn empty(profile: &str, state: ProfileState) -> Snapshot {
@@ -138,6 +141,19 @@ pub(crate) async fn read_once(host: &Host, profile: &str) -> Result<Snapshot, En
         Target::None(state) => return Ok(empty(profile, state)),
     };
     let connection = Connection::open(&socket).await?;
+    let (now, containers) = list_once(&connection).await?;
+    Ok(Snapshot {
+        profile: profile.to_owned(),
+        state: ProfileState::Connected,
+        taken_at: Some(now),
+        containers: containers.into(),
+    })
+}
+
+/// The containers, with the best guess about loops that a single read allows.
+pub(crate) async fn list_once(
+    connection: &Connection,
+) -> Result<(OffsetDateTime, Vec<Container>), EngineError> {
     let listed = connection.containers(&mut DetailsCache::default()).await?;
     let now = OffsetDateTime::now_utc();
     let containers = listed
@@ -150,12 +166,7 @@ pub(crate) async fn read_once(host: &Host, profile: &str) -> Result<Snapshot, En
             }
         })
         .collect();
-    Ok(Snapshot {
-        profile: profile.to_owned(),
-        state: ProfileState::Connected,
-        taken_at: Some(now),
-        containers,
-    })
+    Ok((now, containers))
 }
 
 fn facts(item: &Listed, now: OffsetDateTime) -> LoopFacts {

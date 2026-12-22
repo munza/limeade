@@ -1,0 +1,112 @@
+use std::time::Duration;
+
+use clap::{Parser, Subcommand, ValueEnum};
+
+/// See and check what runs in Colima.
+///
+/// Containers are named by their name, by project/service, or by the start of their ID.
+#[derive(Debug, Parser)]
+#[command(name = "colimactl", version)]
+pub(crate) struct Args {
+    /// The Colima profile to read. The Docker context is never used or changed.
+    #[arg(
+        long,
+        global = true,
+        env = "COLIMACTL_PROFILE",
+        default_value = "default"
+    )]
+    pub(crate) profile: String,
+
+    /// Print one JSON object, also when the command fails
+    #[arg(long, global = true)]
+    pub(crate) json: bool,
+
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Show the profile's state and the tools that were found
+    Status,
+    /// List every Colima profile
+    Profiles,
+    /// List containers, also stopped ones
+    Ps {
+        /// Only this Compose project
+        #[arg(long)]
+        project: Option<String>,
+        /// Only containers that loop, are unhealthy, or exited with an error
+        #[arg(long)]
+        problems: bool,
+    },
+    /// List Compose projects with their worst status
+    Projects,
+    /// Show one container. Environment variables are shown by name only
+    Inspect { container: String },
+    /// Show the end of a container's log. It may hold secrets
+    Logs {
+        container: String,
+        /// The most lines to show
+        #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(1..=10_000))]
+        tail: u16,
+        /// Only the last stretch of time, such as 30s, 10m, 2h or 1d
+        #[arg(long, value_parser = duration)]
+        since: Option<Duration>,
+    },
+    /// Wait until a container is running, healthy or exited
+    Wait {
+        container: String,
+        #[arg(long = "for", value_enum, default_value_t = WaitFor::Running)]
+        goal: WaitFor,
+        /// Give up after this long, such as 30s or 5m
+        #[arg(long, default_value = "60s", value_parser = duration)]
+        timeout: Duration,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum WaitFor {
+    Running,
+    Healthy,
+    Exited,
+}
+
+fn duration(text: &str) -> Result<Duration, String> {
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let seconds = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        "d" => 24 * 60 * 60,
+        _ => return Err("use a number and a unit, such as 30s, 10m, 2h or 1d".into()),
+    };
+    number
+        .parse::<u32>()
+        .map(|number| Duration::from_secs(u64::from(number) * seconds))
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn arguments_are_consistent() {
+        Args::command().debug_assert();
+    }
+
+    #[test]
+    fn durations_need_a_unit() {
+        assert_eq!(duration("10m"), Ok(Duration::from_mins(10)));
+        assert_eq!(duration("1d"), Ok(Duration::from_hours(24)));
+        for wrong in ["", "10", "m", "-1s", "1.5h", "5 m"] {
+            assert!(duration(wrong).is_err(), "{wrong}");
+        }
+    }
+}

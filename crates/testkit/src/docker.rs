@@ -32,7 +32,11 @@ struct Shared {
     hanging: AtomicBool,
     lists: AtomicUsize,
     inspects: AtomicUsize,
+    logs: Mutex<Vec<(u8, String)>>,
 }
+
+/// A value in every fake container's environment. It must never show up in any output.
+pub const SECRET: &str = "marked-secret-value";
 
 /// The parts of the Docker API that the engine uses, on a Unix socket. Dropping it closes every
 /// connection, as when the virtual machine stops.
@@ -53,6 +57,7 @@ impl FakeDocker {
             hanging: AtomicBool::new(false),
             lists: AtomicUsize::new(0),
             inspects: AtomicUsize::new(0),
+            logs: Mutex::default(),
         });
         let state = Arc::clone(&shared);
         let task = tokio::spawn(async move {
@@ -82,6 +87,14 @@ impl FakeDocker {
         });
         // Nobody listening is fine, as with Docker.
         drop(self.shared.events.send(event.to_string()));
+    }
+
+    /// The log of every container: the stream (1 or 2) and the text of each piece.
+    pub fn set_logs(&self, pieces: &[(u8, &str)]) {
+        *self.shared.logs.lock().unwrap() = pieces
+            .iter()
+            .map(|(stream, text)| (*stream, (*text).to_owned()))
+            .collect();
     }
 
     /// Accept requests from now on, but never answer.
@@ -172,6 +185,7 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
             shared.inspects.fetch_add(1, SeqCst);
             inspect(&shared, id)
         }
+        ["containers", _, "logs"] => return send_logs(stream, &shared).await,
         _ => (
             404,
             json!({ "message": format!("no such path: {path}") }).to_string(),
@@ -194,13 +208,28 @@ fn inspect(shared: &Shared, id: &str) -> (u16, String) {
         );
     };
     let body = json!({
-        "Id": id, "RestartCount": 0,
+        "Id": id, "RestartCount": 0, "Path": "run", "Args": ["--fast"],
+        "Config": { "Env": [format!("PASSWORD={SECRET}"), "PATH=/bin"], "Tty": false },
         "State": {
             "Status": found["State"], "ExitCode": 1,
             "StartedAt": "2026-01-01T10:00:00.5Z", "FinishedAt": "0001-01-01T00:00:00Z",
         },
     });
     (200, body.to_string())
+}
+
+/// Without a terminal, each piece has a header of 8 bytes: the stream, and the length.
+async fn send_logs(mut stream: UnixStream, shared: &Shared) {
+    let mut body = Vec::new();
+    for (number, text) in shared.logs.lock().unwrap().iter() {
+        body.extend([*number, 0, 0, 0]);
+        body.extend(u32::try_from(text.len()).unwrap().to_be_bytes());
+        body.extend(text.as_bytes());
+    }
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: close\r\n\r\n";
+    let mut answer = head.as_bytes().to_vec();
+    answer.extend(body);
+    drop(stream.write_all(&answer).await);
 }
 
 async fn send_events(mut stream: UnixStream, shared: &Shared) {

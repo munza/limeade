@@ -6,23 +6,25 @@ use std::{
 
 use bollard::{
     API_DEFAULT_VERSION, Docker,
+    container::LogOutput,
     models::{
         ContainerInspectResponse, ContainerSummary, ContainerSummaryHealthStatusEnum,
         ContainerSummaryStateEnum, EventMessage, EventMessageTypeEnum, MountPoint, PortSummary,
         PortSummaryTypeEnum,
     },
-    query_parameters::ListContainersOptionsBuilder,
+    query_parameters::{ListContainersOptionsBuilder, LogsOptionsBuilder},
 };
 use futures_util::{Stream, StreamExt, stream};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
-    Compose, Container, ContainerState, EngineError, ErrorCode, Health, Loop, Mount, MountKind,
-    Port,
+    Compose, Container, ContainerDetails, ContainerState, EngineError, ErrorCode, Health,
+    LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, logs::LineBuffer,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+const LOGS_TIMEOUT: Duration = Duration::from_secs(30);
 /// Upper limit for bollard's own timeout. Ours are shorter.
 const CLIENT_TIMEOUT_SECS: u64 = 120;
 const PARALLEL_INSPECTS: usize = 16;
@@ -103,6 +105,74 @@ impl Connection {
         tokio::time::timeout(LIST_TIMEOUT, self.read_containers(cache))
             .await
             .unwrap_or_else(|_elapsed| Err(no_answer(LIST_TIMEOUT)))
+    }
+
+    pub(crate) async fn details(&self, id: &str) -> Result<ContainerDetails, EngineError> {
+        let inspect = self.docker.inspect_container(id, None);
+        let inspected = tokio::time::timeout(LIST_TIMEOUT, inspect)
+            .await
+            .map_err(|_elapsed| no_answer(LIST_TIMEOUT))?
+            .map_err(|error| failed("The container could not be read", &error))?;
+        let config = inspected.config.unwrap_or_default();
+        let mut environment_names: Vec<String> = config
+            .env
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|variable| variable.split('=').next().map(str::to_owned))
+            .collect();
+        environment_names.sort();
+        let policy = inspected.host_config.and_then(|host| host.restart_policy);
+        Ok(ContainerDetails {
+            environment_names,
+            command: inspected
+                .path
+                .into_iter()
+                .chain(inspected.args.unwrap_or_default())
+                .collect(),
+            restart_policy: policy
+                .and_then(|policy| policy.name)
+                .map(|name| name.to_string())
+                .filter(|name| !name.is_empty()),
+            restart_count: inspected.restart_count.unwrap_or(0),
+        })
+    }
+
+    pub(crate) async fn logs(
+        &self,
+        id: &str,
+        request: LogRequest,
+        now: OffsetDateTime,
+    ) -> Result<Logs, EngineError> {
+        // One more than asked, to know whether there were more.
+        let tail = request.tail.saturating_add(1).to_string();
+        let mut options = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .tail(&tail);
+        if let Some(since) = request.since {
+            let from = (now - since).unix_timestamp().max(0);
+            options = options.since(i32::try_from(from).unwrap_or(i32::MAX));
+        }
+        let read = async {
+            let mut buffer = LineBuffer::new(request.tail);
+            let mut pieces = std::pin::pin!(self.docker.logs(id, Some(options.build())));
+            while let Some(piece) = pieces.next().await {
+                match piece {
+                    Ok(LogOutput::StdErr { message }) => buffer.push(LogStream::Stderr, &message),
+                    Ok(
+                        LogOutput::StdOut { message }
+                        | LogOutput::Console { message }
+                        | LogOutput::StdIn { message },
+                    ) => buffer.push(LogStream::Stdout, &message),
+                    Err(error) => return Err(failed("The logs could not be read", &error)),
+                }
+            }
+            Ok(buffer.into_logs())
+        };
+        tokio::time::timeout(LOGS_TIMEOUT, read)
+            .await
+            .unwrap_or_else(|_elapsed| Err(no_answer(LOGS_TIMEOUT)))
     }
 
     async fn read_containers(&self, cache: &mut DetailsCache) -> Result<Vec<Listed>, EngineError> {
@@ -205,6 +275,16 @@ pub(crate) fn change(event: &EventMessage) -> Option<Change<'_>> {
         EventMessageTypeEnum::NETWORK => Some(Change::Other),
         _ => None,
     }
+}
+
+fn failed(what: &str, error: &bollard::errors::Error) -> EngineError {
+    let code = match error {
+        bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        } => ErrorCode::NoSuchContainer,
+        _ => ErrorCode::DockerFailed,
+    };
+    EngineError::new(code, what).cause(error.to_string())
 }
 
 fn unreachable(cause: String) -> EngineError {

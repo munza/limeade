@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use time::OffsetDateTime;
 
-use crate::EngineError;
+use crate::{EngineError, ErrorCode};
 
 /// Everything known about one profile at one moment.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,7 +16,6 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
 pub enum ProfileState {
     /// Nothing is known yet.
     Connecting,
@@ -35,6 +34,32 @@ pub enum ProfileState {
     },
     /// Never connected.
     Failed(EngineError),
+}
+
+impl ProfileState {
+    /// Why nothing can be read in this state, or `None` if it can, or soon may.
+    pub(crate) fn error(&self, profile: &str) -> Option<EngineError> {
+        Some(match self {
+            Self::Connected | Self::Connecting | Self::Lost { .. } => return None,
+            Self::Failed(error) => error.clone(),
+            Self::ToolMissing => EngineError::colima_missing(),
+            Self::NoProfile => EngineError::new(
+                ErrorCode::NoSuchProfile,
+                format!("Colima has no profile named {profile}"),
+            )
+            .fix("List the profiles, or start Colima to create the default one"),
+            Self::Stopped => EngineError::new(
+                ErrorCode::NotRunning,
+                format!("The profile {profile} is stopped"),
+            )
+            .fix(format!("Run `colima start {profile}`")),
+            Self::Unsupported { runtime } => EngineError::new(
+                ErrorCode::UnsupportedRuntime,
+                format!("The profile {profile} runs {runtime}, not Docker"),
+            )
+            .fix("Choose a profile that uses the docker runtime"),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

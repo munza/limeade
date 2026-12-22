@@ -2,14 +2,22 @@ use std::fmt;
 
 /// What kind of failure this is, for code that has to react to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum ErrorCode {
     ConfigInvalid,
     ToolMissing,
     LimaMissing,
     ColimaFailed,
+    NoSuchProfile,
+    NotRunning,
+    UnsupportedRuntime,
     DockerUnreachable,
     DockerFailed,
+    NoSuchContainer,
+    /// Several containers match.
+    AmbiguousContainer,
+    /// A wait that can never end well, such as for health without a health check.
+    GoalImpossible,
+    TimedOut,
 }
 
 /// A failure in words a person can act on.
@@ -35,6 +43,11 @@ impl EngineError {
             fix: None,
             raw: None,
         }
+    }
+
+    pub(crate) fn colima_missing() -> Self {
+        Self::new(ErrorCode::ToolMissing, "Colima was not found")
+            .fix("Install Colima, or set `colima` in the config file to its full path")
     }
 
     pub(crate) fn cause(mut self, cause: impl Into<String>) -> Self {

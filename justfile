@@ -5,6 +5,10 @@ default:
 watch:
     bacon clippy
 
+# The command line tool, for example `just cli ps --problems`
+cli *args:
+    @cargo run --quiet -p colimactl -- {{args}}
+
 run:
     cargo run -p colima-gui
 

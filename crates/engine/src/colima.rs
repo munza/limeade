@@ -49,10 +49,10 @@ pub(crate) struct Colima<'a> {
 
 impl<'a> Colima<'a> {
     pub(crate) fn new(host: &'a Host) -> Result<Self, EngineError> {
-        let program = host.colima.as_ref().ok_or_else(|| {
-            EngineError::new(ErrorCode::ToolMissing, "Colima was not found")
-                .fix("Install Colima, or set `colima` in the config file to its full path")
-        })?;
+        let program = host
+            .colima
+            .as_ref()
+            .ok_or_else(EngineError::colima_missing)?;
         Ok(Self { host, program })
     }
 
