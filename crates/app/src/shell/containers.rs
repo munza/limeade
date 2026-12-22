@@ -10,14 +10,18 @@ use gpui_kit::{
     px,
 };
 
-use super::{Shell, acting::failure_word};
+use super::{
+    Shell,
+    acting::failure_word,
+    keyboard::{Area, Spot},
+};
 use crate::{
     layout,
     list::Item,
     nav::{Filter, Place},
     theme::Tokens,
     tree, when,
-    widgets::{badge, busy_mark, icon, link, status_mark, status_word},
+    widgets::{badge, busy_mark, icon, link, ring, status_mark, status_word},
 };
 
 /// Space between two panels. Part of a line, because the list ignores a line's margin.
@@ -37,6 +41,16 @@ impl Shell {
             .child(list(self.list.clone(), cx.processor(Self::render_item)).size_full())
             .vertical_scrollbar(&self.list)
             .into_any_element()
+    }
+
+    /// Brings a container's line into view, for one found by searching.
+    pub(super) fn show_line(&mut self, id: &str, cx: &mut Context<'_, Self>) {
+        let line = |item: &Item| matches!(item, Item::Container { id: other, .. } if other == id);
+        if let Some(index) = self.items.iter().position(line) {
+            self.clicked(Area::List, Spot::Container(id.to_owned()));
+            self.list.scroll_to_reveal_item(index);
+            cx.notify();
+        }
     }
 
     fn render_item(
@@ -92,8 +106,10 @@ impl Shell {
         let hover = tokens.hover;
         let name = project.name.clone();
         let label = tree::label(project).to_owned();
+        let here = self.cursor.is_at(&Spot::Header(name.clone()));
         let header = columns()
             .id("header")
+            .map(|row| ring(row, here, &tokens))
             .test_support()
             .role(Role::Button)
             .aria_label(format!("{} containers", label))
@@ -134,10 +150,8 @@ impl Shell {
             .child(div().flex_1())
             .child(self.project_tools(project, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.list_folds.remove(&name) {
-                    this.list_folds.insert(name.clone());
-                }
-                this.refresh(cx);
+                this.clicked(Area::List, Spot::Header(name.clone()));
+                this.toggle_list_fold(&name, cx);
             }));
         div()
             .id(("panel", index))
@@ -158,6 +172,7 @@ impl Shell {
             .selected
             .as_ref()
             .is_some_and(|selected| selected.id == container.id);
+        let here = self.cursor.is_at(&Spot::Container(container.id.clone()));
         let id = container.id.clone();
         let hover = tokens.hover;
         let row = columns()
@@ -168,6 +183,7 @@ impl Shell {
             .role(Role::ListItem)
             .aria_label(container.name.clone())
             .aria_selected(on)
+            .map(|row| ring(row, here, &tokens))
             .rounded(px(7.))
             .map(|row| {
                 if on {
@@ -208,6 +224,7 @@ impl Shell {
                     let Some(container) = this.container(&id).cloned() else {
                         return;
                     };
+                    this.clicked(Area::List, Spot::Container(container.id.clone()));
                     if event.click_count() > 1 {
                         this.open(&container, cx);
                     } else {

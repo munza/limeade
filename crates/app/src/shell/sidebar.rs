@@ -6,13 +6,17 @@ use gpui_kit::{
     component::IconName, div, prelude::FluentBuilder, px,
 };
 
-use super::Shell;
+use super::{
+    Shell,
+    keyboard::{Area, Spot},
+};
 use crate::{
+    actions::{ToggleSidebar, labelled},
     layout,
     nav::{Filter, Place},
     theme::Tokens,
     tree::{self, Row},
-    widgets::{Control, badge, icon, icon_button, status_mark},
+    widgets::{Control, badge, focused, icon, icon_button, status_mark},
 };
 
 const INDENT: Pixels = px(8.);
@@ -67,7 +71,7 @@ impl Shell {
                 icon_button(
                     "hide-sidebar",
                     IconName::PanelLeft,
-                    "Hide sidebar (⌘B)",
+                    labelled("Hide sidebar", &ToggleSidebar),
                     true,
                     cx,
                 )
@@ -78,27 +82,25 @@ impl Shell {
 
     fn render_projects(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let tokens = Tokens::of(cx);
-        let readable = matches!(
-            self.snapshot.state,
-            ProfileState::Connected | ProfileState::Lost { .. }
-        );
-        let folds = self
-            .folds
-            .get(self.nav.profile())
-            .cloned()
-            .unwrap_or_default();
+        let readable = self.is_readable();
+        let folds = self.folds_here();
         let selected = self.selected_project();
         let containers = &self.snapshot.containers;
         let running: usize = self.projects.iter().map(|project| project.running).sum();
 
+        let at = |spot: Spot| self.cursor.is_at(&spot);
         let section = row(("section", 0_usize), true, INDENT, &tokens)
             .aria_label("Containers")
+            .map(|row| focused(row, at(Spot::Section), &tokens))
             .child(icon(IconName::LayoutDashboard))
             .child("Containers")
             .when(readable, |row| {
                 row.child(badge(containers.len().to_string(), &tokens))
             })
-            .on_click(cx.listener(|this, _, _, cx| this.go_to_section(cx)));
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.clicked(Area::Sidebar, Spot::Section);
+                this.go_to_section(cx);
+            }));
         let all = row(
             ("project", 0_usize),
             selected == Some(Filter::All),
@@ -106,17 +108,27 @@ impl Shell {
             &tokens,
         )
         .aria_label("All projects")
+        .map(|row| focused(row, at(Spot::Projects(Filter::All)), &tokens))
         .child(status_mark(self.worst_status(), &tokens))
         .child("All projects")
         .child(badge(format!("{running}/{}", containers.len()), &tokens))
-        .on_click(cx.listener(|this, _, _, cx| this.go(Place::List(Filter::All), cx)));
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.clicked(Area::Sidebar, Spot::Projects(Filter::All));
+            this.go(Place::List(Filter::All), cx);
+        }));
         let rows: Vec<_> = tree::rows(&self.projects, &self.order, &folds)
             .into_iter()
             .enumerate()
             .map(|(index, project)| {
                 let filter = Filter::project(project.name.as_deref());
                 let on = selected.as_ref() == Some(&filter);
+                let here = at(Spot::Projects(filter.clone()));
+                if here && self.reveal.take() {
+                    // After the section, the line and All projects.
+                    self.sidebar_scroll.scroll_to_item(index + 3);
+                }
                 Self::render_project(index + 1, project, on, filter, &tokens, cx)
+                    .map(|row| focused(row, here, &tokens))
             })
             .collect();
 
@@ -125,6 +137,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.sidebar_scroll)
             .px(px(8.))
             .pt(px(2.))
             .pb(px(12.))
@@ -143,7 +156,7 @@ impl Shell {
         filter: Filter,
         tokens: &Tokens,
         cx: &mut Context<'_, Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Control {
         let fold = project
             .folded
             .zip(project.name.clone())
@@ -174,11 +187,14 @@ impl Shell {
             tokens,
         ))
         .children(fold.map(|fold| div().ml_auto().child(fold)))
-        .on_click(cx.listener(move |this, _, _, cx| this.go(Place::List(filter.clone()), cx)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.clicked(Area::Sidebar, Spot::Projects(filter.clone()));
+            this.go(Place::List(filter.clone()), cx);
+        }))
     }
 
     /// With a container's tab open, that container's project is the selected one.
-    fn selected_project(&self) -> Option<Filter> {
+    pub(super) fn selected_project(&self) -> Option<Filter> {
         match self.nav.active_tab() {
             Some(tab) => self
                 .container(&tab.id)
@@ -188,7 +204,7 @@ impl Shell {
     }
 
     /// The section's button opens its list, and from there All projects.
-    fn go_to_section(&mut self, cx: &mut Context<'_, Self>) {
+    pub(super) fn go_to_section(&mut self, cx: &mut Context<'_, Self>) {
         let filter = match self.nav.active_tab() {
             Some(_) => self.nav.open().filter.clone(),
             None => Filter::All,

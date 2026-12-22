@@ -6,6 +6,7 @@ pub mod layout;
 pub mod list;
 pub mod nav;
 pub mod saved;
+pub mod search;
 pub mod settings;
 pub mod shell;
 pub mod source;

@@ -165,3 +165,26 @@ pub(crate) fn button(
         })
         .child(label)
 }
+
+/// Room for the ring of the place where the keys are, so that nothing moves when it shows.
+pub(crate) fn ring<E: Styled>(element: E, on: bool, tokens: &Tokens) -> E {
+    element.border_1().border_color(if on {
+        tokens.focus
+    } else {
+        gpui_kit::transparent_black().into()
+    })
+}
+
+/// The same without taking space, for a link between other text.
+pub(crate) fn tight_ring<E: Styled>(element: E, on: bool, tokens: &Tokens) -> E {
+    ring(element, on, tokens).m(px(-1.)).rounded(px(4.))
+}
+
+/// The same for something with a border of its own.
+pub(crate) fn focused<E: Styled>(element: E, on: bool, tokens: &Tokens) -> E {
+    if on {
+        element.border_color(tokens.focus)
+    } else {
+        element
+    }
+}

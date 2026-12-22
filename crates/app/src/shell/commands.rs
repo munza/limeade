@@ -1,0 +1,261 @@
+//! What can be done now, for the shortcuts and for the list of all actions.
+
+use engine::{Action as Act, Container, Project};
+use gpui_kit::{Action, ClipboardItem, Context, Window};
+
+use super::{Shell, keyboard::Spot};
+use crate::{
+    actions::{
+        self, CloseTab, CopyId, GoBack, GoForward, GoToContainers, NextTab, OpenPort, PreviousTab,
+        Quit, Remove, Restart, Search, ShowShortcuts, StartOrStop, ToggleSidebar,
+    },
+    layout,
+    nav::{Filter, Place},
+    tree,
+};
+
+/// Names what it works on, so that a list that changes meanwhile cannot redirect it.
+#[derive(Clone)]
+pub(super) enum Run {
+    Act(Act, Vec<String>),
+    Remove(String),
+    Details(String),
+    Tab(String),
+    CopyId(String),
+    Port(u16),
+    Project(Option<String>),
+    Retry,
+    CloseNotice,
+    Window(fn() -> Box<dyn Action>),
+}
+
+#[derive(Clone)]
+pub(super) struct Entry {
+    pub(super) name: String,
+    pub(super) keys: Option<String>,
+    shortcut: Option<fn() -> Box<dyn Action>>,
+    run: Run,
+}
+
+#[derive(Clone)]
+pub(super) struct Group {
+    pub(super) title: String,
+    pub(super) entries: Vec<Entry>,
+}
+
+fn entry(name: impl Into<String>, run: Run) -> Entry {
+    Entry {
+        name: name.into(),
+        keys: None,
+        shortcut: None,
+        run,
+    }
+}
+
+impl Entry {
+    fn key(mut self, action: fn() -> Box<dyn Action>) -> Self {
+        self.keys = actions::keys_of(action().as_ref());
+        self.shortcut = Some(action);
+        self
+    }
+}
+
+impl Shell {
+    /// The container that a shortcut works on: the open tab, the focused row, or the one in the
+    /// details.
+    pub(super) fn current(&self) -> Option<&Container> {
+        let id = match (self.nav.active_tab(), self.cursor.focused(), &self.selected) {
+            (Some(tab), ..) => &tab.id,
+            (_, Some(Spot::Container(id)), _) => id,
+            // A project's line has the focus, and that is not a container.
+            (_, Some(Spot::Header(_)), _) => return None,
+            (.., Some(selected)) => &selected.id,
+            _ => return None,
+        };
+        self.container(id)
+    }
+
+    fn current_project(&self) -> Option<&Project> {
+        let name = match (
+            self.current(),
+            self.cursor.focused(),
+            &self.nav.open().filter,
+        ) {
+            (Some(container), ..) => container.project.clone(),
+            (_, Some(Spot::Header(name)), _) => name.clone(),
+            (.., Filter::Project(name)) => Some(name.clone()),
+            (.., Filter::NoProject) => None,
+            (.., Filter::All) => return None,
+        };
+        self.projects.iter().find(|project| project.name == name)
+    }
+
+    pub(super) fn commands(&self) -> Vec<Group> {
+        let container = self.current().map(|container| Group {
+            title: self.title(container),
+            entries: self.container_commands(container),
+        });
+        let project = self.current_project().map(|project| Group {
+            title: tree::label(project).to_owned(),
+            entries: self.project_commands(project),
+        });
+        let app = Group {
+            title: "App".into(),
+            entries: self.app_commands(),
+        };
+        let groups = container.into_iter().chain(project).chain([app]);
+        groups.filter(|group| !group.entries.is_empty()).collect()
+    }
+
+    fn container_commands(&self, container: &Container) -> Vec<Entry> {
+        let id = || container.id.clone();
+        let act = |action| Run::Act(action, vec![id()]);
+        let mut entries = Vec::new();
+        if !self.is_lost() && !self.is_busy(&container.id) {
+            if container.is_up() {
+                entries.push(entry("Stop", act(Act::Stop)).key(|| Box::new(StartOrStop)));
+                entries.push(entry("Restart", act(Act::Restart)).key(|| Box::new(Restart)));
+            } else {
+                entries.push(entry("Start", act(Act::Start)).key(|| Box::new(StartOrStop)));
+                entries.push(entry("Remove…", Run::Remove(id())).key(|| Box::new(Remove)));
+            }
+            if self.can_force_stop(container) {
+                entries.push(entry("Force stop", act(Act::Kill)));
+            }
+        }
+        if self.nav.active_tab().is_none() {
+            if self
+                .selected
+                .as_ref()
+                .is_none_or(|selected| selected.id != container.id)
+            {
+                entries.push(entry("Show details", Run::Details(id())));
+            }
+            entries.push(entry("Open in a tab", Run::Tab(id())));
+        }
+        for (index, port) in layout::open_ports(&container.ports).into_iter().enumerate() {
+            let open = entry(format!("Open localhost:{port}"), Run::Port(port));
+            entries.push(if index == 0 {
+                open.key(|| Box::new(OpenPort))
+            } else {
+                open
+            });
+        }
+        entries.push(entry("Copy ID", Run::CopyId(id())).key(|| Box::new(CopyId)));
+        entries
+    }
+
+    fn project_commands(&self, project: &Project) -> Vec<Entry> {
+        let all = &self.snapshot.containers;
+        let inside: Vec<_> = all.iter().filter(|c| c.project == project.name).collect();
+        let mut entries = Vec::new();
+        if !self.is_lost() && !inside.iter().any(|container| self.is_busy(&container.id)) {
+            for (action, verb, of) in [
+                (Act::Start, "Start", "stopped"),
+                (Act::Restart, "Restart", "running"),
+                (Act::Stop, "Stop", "running"),
+            ] {
+                let fits = inside
+                    .iter()
+                    .filter(|container| action.applies_to(container));
+                let ids: Vec<_> = fits.map(|container| container.id.clone()).collect();
+                if !ids.is_empty() {
+                    let name = format!("{verb} {} {of}", ids.len());
+                    entries.push(entry(name, Run::Act(action, ids)));
+                }
+            }
+        }
+        let filter = Filter::project(project.name.as_deref());
+        if self.nav.here().place != Place::List(filter) {
+            entries.push(entry("Show project", Run::Project(project.name.clone())));
+        }
+        entries
+    }
+
+    fn app_commands(&self) -> Vec<Entry> {
+        let window = |name: &str, action| entry(name, Run::Window(action)).key(action);
+        let several = !self.nav.open().tabs.is_empty();
+        let sidebar = if self.saved.sidebar_hidden {
+            "Show sidebar"
+        } else {
+            "Hide sidebar"
+        };
+        let entries = [
+            self.is_lost()
+                .then(|| entry("Try Docker again now", Run::Retry)),
+            self.notice
+                .is_some()
+                .then(|| entry("Close the message", Run::CloseNotice)),
+            Some(window("Search", || Box::new(Search))),
+            Some(window("Containers", || Box::new(GoToContainers))),
+            self.nav
+                .can_go_back(self.exists())
+                .then(|| window("Back", || Box::new(GoBack))),
+            self.nav
+                .can_go_forward(self.exists())
+                .then(|| window("Forward", || Box::new(GoForward))),
+            several.then(|| window("Next tab", || Box::new(NextTab))),
+            several.then(|| window("Previous tab", || Box::new(PreviousTab))),
+            self.nav
+                .active_tab()
+                .map(|_| window("Close tab", || Box::new(CloseTab))),
+            Some(window(sidebar, || Box::new(ToggleSidebar))),
+            Some(window("Shortcuts", || Box::new(ShowShortcuts))),
+            Some(window("Quit", || Box::new(Quit))),
+        ];
+        entries.into_iter().flatten().collect()
+    }
+
+    /// Does what a container's shortcut asks, or nothing when that is not possible now.
+    pub(super) fn press(
+        &mut self,
+        action: &dyn Action,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.removal.is_some() || self.overlay.is_some() {
+            return;
+        }
+        let entries = self
+            .current()
+            .map(|container| self.container_commands(container));
+        let found = entries.into_iter().flatten().find(|entry| {
+            entry
+                .shortcut
+                .is_some_and(|shortcut| shortcut().partial_eq(action))
+        });
+        if let Some(entry) = found {
+            self.run(entry, window, cx);
+        }
+    }
+
+    pub(super) fn run(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<'_, Self>) {
+        match entry.run {
+            Run::Act(action, ids) => self.act(action, &ids, cx),
+            Run::Remove(id) => {
+                if let Some(container) = self.container(&id).cloned() {
+                    self.ask_removal(&container, window, cx);
+                }
+            }
+            Run::Details(id) => {
+                if let Some(container) = self.container(&id).cloned() {
+                    self.select(&container, cx);
+                }
+            }
+            Run::Tab(id) => {
+                if let Some(container) = self.container(&id).cloned() {
+                    self.open(&container, cx);
+                }
+            }
+            Run::CopyId(id) => cx.write_to_clipboard(ClipboardItem::new_string(id)),
+            Run::Port(port) => cx.open_url(&layout::url(port)),
+            Run::Project(name) => self.go(Place::List(Filter::project(name.as_deref())), cx),
+            Run::Retry => self.source.backend.retry_now(),
+            Run::CloseNotice => {
+                self.notice = None;
+                cx.notify();
+            }
+            Run::Window(action) => window.dispatch_action(action(), cx),
+        }
+    }
+}

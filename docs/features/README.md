@@ -23,7 +23,7 @@ A claim marked **Check first** was not tested. Test it before building on it.
 | 02  | [App shell and navigation](02-app-shell.md)              | 2          | 01     | Done   |
 | 03  | [Container lists and details](03-containers.md)          | 2          | 02     | Done   |
 | 04  | [Container actions](04-container-actions.md)             | 3          | 03     | Done   |
-| 05  | [Search, actions and keyboard](05-keyboard.md)           | 2, 3       | 04     | Ready  |
+| 05  | [Search, actions and keyboard](05-keyboard.md)           | 2, 3       | 04     | Done   |
 | 06  | [Logs and stats](06-logs-stats.md)                       | 4          | 04     | Ready  |
 | 07  | [Colima profiles](07-profiles.md)                        | 5          | 04     | Ready  |
 | 08  | [Tool check and setup](08-setup.md)                      | 5          | 07     | Ready  |

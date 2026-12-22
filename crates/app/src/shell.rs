@@ -1,13 +1,17 @@
 //! The window: sidebar, tab bar and content.
 
 mod acting;
+mod commands;
 mod containers;
 mod content;
 mod details;
+mod keyboard;
+mod overlay;
 mod sidebar;
 mod tabs;
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::Duration,
@@ -16,15 +20,19 @@ use std::{
 use engine::{Container, ContainerStatus, EngineError, ProfileState, Project, Snapshot};
 use gpui_kit::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
-    ListState, ParentElement, Render, Styled, Subscription, Task, Window, div, px,
+    ListState, ParentElement, Render, ScrollHandle, Styled, Subscription, Task, Window, div, px,
 };
 
 use acting::{Busy, Removal};
 use details::{Loaded, Selected};
+use keyboard::Cursor;
+use overlay::Overlay;
 
 use crate::{
     actions::{
-        CloseDetails, CloseTab, GoBack, GoForward, GoToTab, NextTab, PreviousTab, ToggleSidebar,
+        Activate, CloseTab, CopyId, Dismiss, GoBack, GoForward, GoToContainers, GoToTab, MoveDown,
+        MoveLeft, MoveRight, MoveUp, NextButton, NextTab, OpenPort, PreviousTab, Remove, Restart,
+        Search, ShowActions, ShowShortcuts, StartOrStop, ToggleSidebar,
     },
     layout,
     list::{self, Item},
@@ -64,6 +72,12 @@ pub struct Shell {
     /// Why the last action on a container failed.
     failed: BTreeMap<String, EngineError>,
     removal: Option<Removal>,
+    overlay: Option<Overlay>,
+    cursor: Cursor,
+    /// The place of the keys has to come into view with the next frame.
+    reveal: Cell<bool>,
+    sidebar_scroll: ScrollHandle,
+    fields_scroll: ScrollHandle,
     focus: FocusHandle,
     saving: Option<Task<()>>,
     _following: Task<()>,
@@ -148,6 +162,11 @@ impl Shell {
             busy: BTreeMap::new(),
             failed: BTreeMap::new(),
             removal: None,
+            overlay: None,
+            cursor: Cursor::default(),
+            reveal: Cell::new(false),
+            sidebar_scroll: ScrollHandle::new(),
+            fields_scroll: ScrollHandle::new(),
             focus,
             saving: None,
             _following: following,
@@ -222,11 +241,13 @@ impl Shell {
         );
         if self.listed != filter {
             self.list.reset(items.len());
+            self.cursor.leave_list();
             self.listed = filter;
         } else if let Some((old, new)) = list::change(&self.items, &items) {
             self.list.splice(old, new);
         }
         self.items = items;
+        self.sync_cursor();
         self.sync_details(cx);
         cx.notify();
     }
@@ -329,6 +350,28 @@ impl Shell {
         self.refresh(cx);
     }
 
+    fn toggle_list_fold(&mut self, project: &Option<String>, cx: &mut Context<'_, Self>) {
+        if !self.list_folds.remove(project) {
+            self.list_folds.insert(project.clone());
+        }
+        self.refresh(cx);
+    }
+
+    fn folds_here(&self) -> BTreeSet<String> {
+        self.folds
+            .get(self.nav.profile())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Whether there is a list, even one that is out of date.
+    fn is_readable(&self) -> bool {
+        matches!(
+            self.snapshot.state,
+            ProfileState::Connected | ProfileState::Lost { .. }
+        )
+    }
+
     fn toggle_fold(&mut self, project: &str, cx: &mut Context<'_, Self>) {
         let folds = self.folds.entry(self.nav.profile().to_owned()).or_default();
         if !folds.remove(project) {
@@ -406,11 +449,12 @@ impl Render for Shell {
         let hidden = self.saved.sidebar_hidden;
         div()
             .id("shell")
-            .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &CloseDetails, window, cx| {
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 if this.removal.is_some() {
                     this.close_removal(window, cx);
+                } else if this.overlay.is_some() {
+                    this.close_overlay(window, cx);
                 } else {
                     this.close_details(cx);
                 }
@@ -441,23 +485,62 @@ impl Render for Shell {
                     this.moved(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &Search, window, cx| this.toggle_search(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowActions, window, cx| {
+                this.toggle_actions(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                this.toggle_shortcuts(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToContainers, _, cx| this.go_to_section(cx)))
+            .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &MoveLeft, _, cx| this.sideways(false, cx)))
+            .on_action(cx.listener(|this, _: &MoveRight, _, cx| this.sideways(true, cx)))
+            .on_action(cx.listener(|this, _: &Activate, window, cx| this.activate(window, cx)))
+            .on_action(cx.listener(|this, _: &NextButton, window, cx| {
+                this.next_button(window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &Restart, window, cx| {
+                this.press(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &StartOrStop, window, cx| {
+                this.press(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &Remove, window, cx| {
+                this.press(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &OpenPort, window, cx| {
+                this.press(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &CopyId, window, cx| {
+                this.press(action, window, cx);
+            }))
             .relative()
             .size_full()
-            .flex()
             .bg(tokens.chrome)
             .text_color(tokens.ink)
             .font_family(tokens.ui_font.clone())
             .text_size(tokens.ui_size)
-            .children((!hidden).then(|| self.render_sidebar(window, cx)))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .id("main")
+                    .key_context("Main")
+                    .track_focus(&self.focus)
+                    .size_full()
                     .flex()
-                    .flex_col()
-                    .child(self.render_tabs(cx))
-                    .child(self.render_content(window, cx)),
+                    .children((!hidden).then(|| self.render_sidebar(window, cx)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(self.render_tabs(cx))
+                            .child(self.render_content(window, cx)),
+                    ),
             )
-            .children(self.render_removal(cx))
+            .children(self.render_overlay(cx))
+            .children(self.render_removal(window, cx))
     }
 }

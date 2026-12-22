@@ -30,7 +30,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 9] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 13] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -76,6 +76,34 @@ fn main() {
             false,
             &["shop", "Stop shop-db-1"],
         ),
+        (
+            "keys",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["key:down", "key:down", "key:down", "key:down"],
+        ),
+        (
+            "search",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["key:cmd-p"],
+        ),
+        (
+            "actions",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["shop-server-1", "key:cmd-k"],
+        ),
+        (
+            "shortcuts",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["key:cmd-/"],
+        ),
     ];
     for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
@@ -111,8 +139,12 @@ fn main() {
         for label in clicks {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                let center = window.find_by_label(label).bounds().center();
-                window.drag(center, center, cx);
+                if let Some(key) = label.strip_prefix("key:") {
+                    window.press(key, cx);
+                } else {
+                    let center = window.find_by_label(label).bounds().center();
+                    window.drag(center, center, cx);
+                }
             })
             .expect("the window is open");
             cx.run_until_parked();

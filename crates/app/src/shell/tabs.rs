@@ -6,7 +6,7 @@ use gpui_kit::{
 
 use super::{Shell, sidebar::move_window};
 use crate::{
-    actions::{GoBack, GoForward},
+    actions::{GoBack, GoForward, ToggleSidebar, labelled},
     layout,
     nav::{Place, Tab},
     theme::Tokens,
@@ -80,7 +80,7 @@ impl Shell {
                             icon_button(
                                 "show-sidebar",
                                 IconName::PanelLeft,
-                                "Show sidebar (⌘B)",
+                                labelled("Show sidebar", &ToggleSidebar),
                                 true,
                                 cx,
                             )
@@ -88,14 +88,20 @@ impl Shell {
                         )
                     })
                     .child(
-                        icon_button("back", IconName::ArrowLeft, "Back (⌘[)", can_back, cx)
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(GoBack), cx)),
+                        icon_button(
+                            "back",
+                            IconName::ArrowLeft,
+                            labelled("Back", &GoBack),
+                            can_back,
+                            cx,
+                        )
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(GoBack), cx)),
                     )
                     .child(
                         icon_button(
                             "forward",
                             IconName::ArrowRight,
-                            "Forward (⌘])",
+                            labelled("Forward", &GoForward),
                             can_forward,
                             cx,
                         )

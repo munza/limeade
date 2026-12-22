@@ -20,3 +20,11 @@
 - A test checks that no two bindings clash in one context, and that every action has a name.
 - Each action in 02 to 04 can be reached by keyboard alone.
 - Every button has an accessible name.
+
+## As built
+
+- The table is `SHORTCUTS` in `crates/app/src/actions.rs`. It has only what works today: 06, 09, 10 and 12 add their own lines, and `⌘P` finds volumes, images and networks once 10 lists them.
+- The window keeps the focus and remembers a place per area, by what is there. After a click the ring is gone, and the keys go on from the clicked row.
+- A project's line with the ring is not a container: container shortcuts do nothing there, and `⌘K` starts with the project.
+- `↩` in the search shows a container in its project's list, with its details.
+- While a dialog is open, only its own keys, `⌘P`, `⌘K`, `⌘/` and `⌘Q` work. The question before a removal also blocks the first three.

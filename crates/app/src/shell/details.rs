@@ -5,13 +5,14 @@ use gpui_kit::{
     base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
 };
 
-use super::Shell;
+use super::{Shell, keyboard::Spot};
 use crate::{
+    actions::{Dismiss, labelled},
     layout,
     nav::{Filter, Place},
     theme::Tokens,
     when,
-    widgets::{icon_button, link, status_word},
+    widgets::{icon_button, link, status_word, tight_ring},
 };
 
 /// The container whose details are at the right of the list.
@@ -43,6 +44,30 @@ impl Shell {
     pub(super) fn close_details(&mut self, cx: &mut Context<'_, Self>) {
         self.selected = None;
         self.refresh(cx);
+    }
+
+    /// The names of a container's variables, once they are read.
+    pub(super) fn variables(&self, id: &str) -> Vec<String> {
+        let loaded = self.loaded.as_ref().filter(|loaded| loaded.id == id);
+        match loaded.and_then(|loaded| loaded.answer.as_ref()) {
+            Some(Ok(details)) => {
+                let names = details
+                    .environment
+                    .iter()
+                    .map(|variable| variable.name.clone());
+                names.collect()
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Shows one value and hides the one before, or hides it again.
+    pub(super) fn reveal_variable(&mut self, name: &str, cx: &mut Context<'_, Self>) {
+        if let Some(loaded) = &mut self.loaded {
+            let shown = loaded.revealed.as_deref() == Some(name);
+            loaded.revealed = (!shown).then(|| name.to_owned());
+            cx.notify();
+        }
     }
 
     /// Reads the details of the container in view, and forgets those of any other.
@@ -128,7 +153,7 @@ impl Shell {
                             icon_button(
                                 "close-details",
                                 IconName::Close,
-                                "Close details (Esc)",
+                                labelled("Close details", &Dismiss),
                                 true,
                                 cx,
                             )
@@ -144,13 +169,20 @@ impl Shell {
                         .pl(px(12.))
                         .pr(px(6.))
                         .py(px(4.))
-                        .child(link("open-tab", "Open in a tab", cx).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                if let Some(container) = this.container(&id).cloned() {
-                                    this.open(&container, cx);
-                                }
-                            },
-                        )))
+                        .child(
+                            tight_ring(
+                                link("open-tab", "Open in a tab", cx),
+                                self.cursor.is_at(&Spot::OpenTab),
+                                &tokens,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Some(container) = this.container(&id).cloned() {
+                                        this.open(&container, cx);
+                                    }
+                                },
+                            )),
+                        )
                         .child(self.row_tools(container, cx)),
                 )
                 .child(self.render_fields(container, cx))
@@ -182,8 +214,12 @@ impl Shell {
                 field("Ports", &tokens).child(value().flex().flex_col().children(
                     ports.into_iter().map(|port| {
                         div().flex().child(
-                            link(("port", usize::from(port)), format!("localhost:{port}"), cx)
-                                .on_click(move |_, _, cx| cx.open_url(&layout::url(port))),
+                            tight_ring(
+                                link(("port", usize::from(port)), format!("localhost:{port}"), cx),
+                                self.cursor.is_at(&Spot::Port(port)),
+                                &tokens,
+                            )
+                            .on_click(move |_, _, cx| cx.open_url(&layout::url(port))),
                         )
                     }),
                 )),
@@ -194,8 +230,12 @@ impl Shell {
             fields.push(
                 field("Project", &tokens).child(
                     value().flex().child(
-                        link("project", name, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.go(to.clone(), cx))),
+                        tight_ring(
+                            link("project", name, cx),
+                            self.cursor.is_at(&Spot::ToProject),
+                            &tokens,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.go(to.clone(), cx))),
                     ),
                 ),
             );
@@ -240,6 +280,16 @@ impl Shell {
                     let command = mono(details.command.join(" "));
                     fields.push(field("Command", &tokens).child(value().child(command)));
                 }
+                let names = self.variables(&container.id);
+                let here = names
+                    .iter()
+                    .position(|name| self.cursor.is_at(&Spot::Variable(name.clone())));
+                if let Some(index) = here
+                    && self.reveal.take()
+                {
+                    // After the fields so far and the title.
+                    self.fields_scroll.scroll_to_item(fields.len() + 1 + index);
+                }
                 fields.extend(self.render_environment(details, cx));
             }
             Some(Err(error)) => {
@@ -255,6 +305,7 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.fields_scroll)
             .px(px(12.))
             .pb(px(12.))
             .pt(px(4.))
@@ -319,14 +370,15 @@ impl Shell {
                                 ),
                         )
                         .child(
-                            icon_button(("reveal", index), eye, verb, true, cx)
-                                .aria_label(format!("{verb} {}", variable.name))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(loaded) = &mut this.loaded {
-                                        loaded.revealed = (!shown).then(|| name.clone());
-                                        cx.notify();
-                                    }
-                                })),
+                            tight_ring(
+                                icon_button(("reveal", index), eye, verb, true, cx),
+                                self.cursor.is_at(&Spot::Variable(variable.name.clone())),
+                                &tokens,
+                            )
+                            .aria_label(format!("{verb} {}", variable.name))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.reveal_variable(&name, cx)),
+                            ),
                         )
                 }),
         );

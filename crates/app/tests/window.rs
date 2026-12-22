@@ -435,4 +435,128 @@ mod window {
         app.click("Stop shop-db-1");
         assert_eq!(app.asked().len(), 2, "the second is still running");
     }
+
+    impl Opened<'_> {
+        fn write(&mut self, text: &str) {
+            self.act(|window, cx| window.input(text, cx));
+        }
+
+        fn copied(&mut self) -> Option<String> {
+            self.cx.read_from_clipboard().and_then(|item| item.text())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_list_works_with_keys_alone(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        for key in ["down", "down", "enter"] {
+            app.press(key);
+        }
+        assert!(app.shows("Details of blog-web-1"));
+        app.press("down");
+        app.press("down");
+        assert!(app.shows("Details of shop-server-1"), "open details follow");
+        app.press("cmd-shift-c");
+        assert_eq!(app.copied().as_deref(), Some("id-shop-server-1"));
+        app.press("cmd-r");
+        app.press("cmd-r");
+        assert_eq!(app.asked(), ["Restart shop-server-1"]);
+        app.press("cmd-backspace");
+        assert!(!app.shows("Remove shop / server?"), "it still runs");
+        app.press("escape");
+        assert!(!app.shows("Details of shop-server-1"));
+        app.press("enter");
+        app.press("enter");
+        assert!(matches!(app.here(), Place::Container(tab) if tab.name == "shop / server"));
+    }
+
+    #[gpui_kit::test]
+    fn folds_and_changes_areas_with_keys(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.press("down");
+        app.press("left");
+        assert!(!app.shows("blog-web-1"), "folded");
+        app.press("right");
+        assert!(app.shows("blog-web-1"));
+        // Down to the container, and left to the sidebar.
+        for key in ["down", "left", "down", "down", "enter"] {
+            app.press(key);
+        }
+        assert_eq!(app.here(), project("shop"));
+        app.press("left");
+        assert!(!app.shows("fix_101"), "folded in the sidebar");
+        for key in ["right", "right", "enter", "right"] {
+            app.press(key);
+        }
+        assert!(app.shows("Details of shop-server-1"));
+        // Open in a tab, the port, the project and then the variables.
+        for key in ["down", "down", "down", "enter"] {
+            app.press(key);
+        }
+        assert!(app.shows("Hide PASSWORD"));
+    }
+
+    #[gpui_kit::test]
+    fn the_place_survives_a_new_list(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        for key in ["down", "down", "down", "down", "down"] {
+            app.press(key);
+        }
+        app.show(containers());
+        app.press("cmd-shift-c");
+        assert_eq!(app.copied().as_deref(), Some("id-shop-db-1"));
+        let mut left = containers();
+        left.retain(|container| container.name != "shop-db-1");
+        app.show(left);
+        app.press("cmd-shift-c");
+        assert_eq!(
+            app.copied().as_deref(),
+            Some("id-shop-admin-1"),
+            "the next one"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn finds_a_container_by_name(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.press("cmd-p");
+        app.write("admin");
+        assert!(app.shows("Search"));
+        app.press("cmd-r");
+        app.press("enter");
+        assert!(!app.shows("Search") && app.shows("Details of shop-admin-1"));
+        assert_eq!(app.here(), project("shop"));
+        assert!(app.asked().is_empty(), "nothing behind the search reacts");
+    }
+
+    #[gpui_kit::test]
+    fn runs_an_action_from_the_list_of_all(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-admin-1");
+        app.press("cmd-k");
+        app.write("start");
+        app.press("enter");
+        assert_eq!(app.asked(), ["Start shop-admin-1"]);
+        app.press("cmd-k");
+        app.write("hide side");
+        app.press("enter");
+        assert!(!app.shows("Sidebar"));
+        app.press("cmd-/");
+        assert!(app.shows("Shortcuts"));
+        app.press("escape");
+        assert!(!app.shows("Shortcuts") && app.shows("Details of shop-admin-1"));
+    }
+
+    #[gpui_kit::test]
+    fn removes_with_keys_alone(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-admin-1");
+        app.press("cmd-backspace");
+        app.press("enter");
+        assert!(app.asked().is_empty(), "Cancel comes first");
+        app.press("cmd-backspace");
+        app.press("tab");
+        app.press("enter");
+        assert_eq!(app.asked(), ["remove id-shop-admin-1 "]);
+    }
 }

@@ -11,11 +11,11 @@ use gpui_kit::{
     assets, base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
 };
 
-use super::Shell;
+use super::{Shell, keyboard::Spot};
 use crate::{
     theme::Tokens,
     tree,
-    widgets::{button, icon_button},
+    widgets::{button, focused, icon_button},
 };
 
 /// If Docker sends no new list after an action, the row is not kept waiting longer than this.
@@ -39,6 +39,7 @@ pub(super) struct Removal {
     removing: bool,
     /// Of Cancel, so that a stray key does no harm.
     pub(super) focus: FocusHandle,
+    confirm: FocusHandle,
 }
 
 impl Shell {
@@ -189,6 +190,7 @@ impl Shell {
             changed: false,
             removing: false,
             focus,
+            confirm: cx.focus_handle(),
         });
         let answer = self.source.backend.plan_removal(ids.clone());
         cx.spawn(async move |this, cx| {
@@ -254,6 +256,8 @@ impl Shell {
                     removal.plan = Some(Ok(plan));
                     removal.changed = true;
                     removal.removing = false;
+                    // The next Enter must not agree to something unread.
+                    removal.focus.focus(window, cx);
                 }
             }
             Err(error) => {
@@ -277,8 +281,31 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn next_button(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(removal) = &self.removal {
+            let on_cancel = removal.focus.is_focused(window);
+            let next = if on_cancel {
+                &removal.confirm
+            } else {
+                &removal.focus
+            };
+            next.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Only after a stop ran out of time.
+    pub(super) fn can_force_stop(&self, container: &Container) -> bool {
+        let failed = self.failed.get(&container.id);
+        failed.is_some_and(|error| error.code == ErrorCode::TimedOut) && container.is_up()
+    }
+
     /// The question, over everything else.
-    pub(super) fn render_removal(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+    pub(super) fn render_removal(
+        &self,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
         let tokens = Tokens::of(cx);
         let removal = self.removal.as_ref()?;
         let ready = matches!(removal.plan, Some(Ok(_))) && !removal.removing;
@@ -329,6 +356,7 @@ impl Shell {
                 .child(
                     div()
                         .id("dialog")
+                        .key_context("Question")
                         .test_support()
                         .role(Role::AlertDialog)
                         .aria_label(title.clone())
@@ -358,13 +386,27 @@ impl Shell {
                                 .child(
                                     button("cancel", "Cancel", true, cx)
                                         .track_focus(&removal.focus)
-                                        .border_color(tokens.focus)
+                                        .map(|button| {
+                                            focused(
+                                                button,
+                                                removal.focus.is_focused(window),
+                                                &tokens,
+                                            )
+                                        })
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.close_removal(window, cx);
                                         })),
                                 )
                                 .child(
                                     button("confirm", "Remove", ready, cx)
+                                        .track_focus(&removal.confirm)
+                                        .map(|button| {
+                                            focused(
+                                                button,
+                                                removal.confirm.is_focused(window),
+                                                &tokens,
+                                            )
+                                        })
                                         .text_color(tokens.bad)
                                         .when(ready, |button| {
                                             button.on_click(cx.listener(|this, _, window, cx| {
@@ -480,9 +522,10 @@ impl Shell {
         let tokens = Tokens::of(cx);
         let error = self.failed.get(&container.id)?;
         let ids = vec![container.id.clone()];
-        let force = (error.code == ErrorCode::TimedOut && container.is_up()).then(|| {
+        let force = self.can_force_stop(container).then(|| {
             div().flex().pt(px(4.)).child(
                 button("force-stop", "Force stop", !self.is_busy(&container.id), cx)
+                    .map(|button| focused(button, self.cursor.is_at(&Spot::ForceStop), &tokens))
                     .on_click(cx.listener(move |this, _, _, cx| this.act(Action::Kill, &ids, cx))),
             )
         });
