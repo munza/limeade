@@ -1,12 +1,14 @@
 //! Small parts used in several places.
 
+use std::time::Duration;
+
 use engine::ContainerStatus;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled,
+    Animation, AnimationExt, AnyElement, App, Div, ElementId, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Transformation,
     base::{ObservedElement, TestSupportExt},
-    component::{Icon, IconName, tooltip::Tooltip},
-    div,
+    component::{Icon, tooltip::Tooltip},
+    div, percentage,
     prelude::FluentBuilder,
     px, svg,
 };
@@ -63,19 +65,20 @@ pub(crate) fn badge(text: impl Into<SharedString>, tokens: &Tokens) -> Div {
         .child(text.into())
 }
 
-pub(crate) fn icon(name: IconName) -> Icon {
-    Icon::new(name).size(px(15.))
+pub(crate) fn icon(name: impl Into<Icon>) -> Icon {
+    name.into().size(px(15.))
 }
 
 /// A square button with only an icon. `label` is its tooltip and its accessible name.
 pub(crate) fn icon_button(
     id: impl Into<ElementId>,
-    name: IconName,
-    label: &'static str,
+    name: impl Into<Icon>,
+    label: impl Into<SharedString>,
     enabled: bool,
     cx: &App,
 ) -> Control {
     let tokens = Tokens::of(cx);
+    let label = label.into();
     div()
         .id(id)
         .test_support()
@@ -87,8 +90,8 @@ pub(crate) fn icon_button(
         .rounded(px(6.))
         .text_color(tokens.ink3)
         .role(gpui_kit::accesskit::Role::Button)
-        .aria_label(label)
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .aria_label(label.clone())
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .map(|button| {
             if enabled {
                 button.hover(move |style| style.bg(tokens.hover).text_color(tokens.ink))
@@ -112,4 +115,53 @@ pub(crate) fn link(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: 
         .cursor_pointer()
         .hover(gpui_kit::Styled::underline)
         .child(text)
+}
+
+/// Turns while an action runs. Those are short, unlike a loop.
+pub(crate) fn busy_mark(tokens: &Tokens) -> AnyElement {
+    svg()
+        .path("icons/loader-circle.svg")
+        .size(px(13.))
+        .mx(px(-2.))
+        .flex_none()
+        .text_color(tokens.ink2)
+        .with_animation(
+            "busy",
+            Animation::new(Duration::from_millis(1100)).repeat(),
+            |mark, part| mark.with_transformation(Transformation::rotate(percentage(part))),
+        )
+        .into_any_element()
+}
+
+/// A button with a word on it.
+pub(crate) fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    cx: &App,
+) -> Control {
+    let tokens = Tokens::of(cx);
+    let label = label.into();
+    div()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::accesskit::Role::Button)
+        .aria_label(label.clone())
+        .flex_none()
+        .px(px(11.))
+        .h(px(28.))
+        .flex()
+        .items_center()
+        .rounded(px(7.))
+        .border_1()
+        .border_color(tokens.line)
+        .bg(tokens.raise)
+        .map(|button| {
+            if enabled {
+                button.hover(move |style| style.bg(tokens.hover))
+            } else {
+                button.opacity(0.45)
+            }
+        })
+        .child(label)
 }

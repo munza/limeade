@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 engine.workspace = true
+futures-util.workspace = true
 gpui-kit.workspace = true
 serde.workspace = true
 time.workspace = true

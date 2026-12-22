@@ -1,6 +1,7 @@
 //! GPUI desktop app for Colima. A library, so that tests can open its window.
 
 pub mod actions;
+pub mod assets;
 pub mod layout;
 pub mod list;
 pub mod nav;

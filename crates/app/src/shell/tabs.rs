@@ -38,6 +38,11 @@ impl Shell {
         let can_forward = self.nav.can_go_forward(self.exists());
         let open = self.nav.open();
         let list_on = open.active.is_none();
+        let current = self
+            .nav
+            .active_tab()
+            .and_then(|tab| self.container(&tab.id))
+            .cloned();
 
         let mut tabs = vec![
             Self::render_tab(0, None, list_on, cx)
@@ -108,6 +113,13 @@ impl Shell {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .children(tabs),
             )
+            .children(current.map(|container| {
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(self.row_tools(&container, cx))
+            }))
     }
 
     fn render_tab(

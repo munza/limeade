@@ -11,7 +11,7 @@ use crate::{
     nav::{Filter, Place},
     theme::Tokens,
     when,
-    widgets::{icon_button, link, status_mark, status_word},
+    widgets::{icon_button, link, status_word},
 };
 
 /// The container whose details are at the right of the list.
@@ -56,7 +56,7 @@ impl Shell {
         if self.loaded.as_ref().is_some_and(|loaded| loaded.id == id) {
             return;
         }
-        let answer = self.source.details(&id);
+        let answer = self.source.backend.details(&id);
         let reading = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let updated = this.update(cx, |this, cx| {
@@ -115,7 +115,7 @@ impl Shell {
                         .pl(px(12.))
                         .pr(px(6.))
                         .pt(px(8.))
-                        .child(status_mark(container.status(), &tokens))
+                        .child(self.mark(container, &tokens))
                         .child(
                             div()
                                 .flex_1()
@@ -135,15 +135,24 @@ impl Shell {
                             .on_click(cx.listener(|this, _, _, cx| this.close_details(cx))),
                         ),
                 )
-                .child(div().flex_none().flex().px(px(12.)).py(px(8.)).child(
-                    link("open-tab", "Open in a tab", cx).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(container) = this.container(&id).cloned() {
-                                this.open(&container, cx);
-                            }
-                        },
-                    )),
-                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pl(px(12.))
+                        .pr(px(6.))
+                        .py(px(4.))
+                        .child(link("open-tab", "Open in a tab", cx).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if let Some(container) = this.container(&id).cloned() {
+                                    this.open(&container, cx);
+                                }
+                            },
+                        )))
+                        .child(self.row_tools(container, cx)),
+                )
                 .child(self.render_fields(container, cx))
                 .into_any_element(),
         )
@@ -162,10 +171,11 @@ impl Shell {
                 .text_size(tokens.mono_size)
                 .child(text)
         };
-        let mut fields = vec![
+        let mut fields: Vec<Div> = self.render_failure(container, cx).into_iter().collect();
+        fields.extend([
             field("Status", &tokens).child(value().child(state(container))),
             field("Image", &tokens).child(value().child(mono(container.image.clone()))),
-        ];
+        ]);
         let ports = layout::open_ports(&container.ports);
         if !ports.is_empty() {
             fields.push(

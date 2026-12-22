@@ -17,7 +17,7 @@ This feature builds the program, the output contract and the commands that only 
 | `inspect <container>`           | Details, with the **names** of environment variables only     | 13       |
 | `logs <container>`              | The last 200 lines; `--tail N`, `--since 10m`                 | 13       |
 | `wait <container>`              | Returns when it is `--for running`, `healthy` or `exited`     | 13       |
-| `start`, `stop`, `restart`, `rm` | One result per container                                     | 04       |
+| `start`, `stop`, `restart`, `kill`, `rm` | One result per container                           | 04       |
 | `logs --follow`, `stats`        | A stream                                                      | 06       |
 | `profile start`, `stop`, ...    | Result, with the steps on stderr                              | 07       |
 | `volumes`, `images`, `networks` | Items with status and what uses them                          | 10       |
@@ -63,7 +63,7 @@ This feature builds the program, the output contract and the commands that only 
 
 ## Confirming
 
-For `rm`, `down`, and profile `stop`, `restart` and `delete`. **Not built yet:** 04 is the first to need it, and builds the plan and token in `engine`, with exit codes 4, 5 and 6.
+For `rm`, `down`, and profile `stop`, `restart` and `delete`. `rm` has it. The plan and the token are in `engine`, for the others to use.
 
 - **At a terminal:** list the exact items and warnings, then ask. The default answer is no.
 - **Without a terminal, or with `--json`:** change nothing, exit with 4, and return the items, the warnings and a `confirm` token.

@@ -1,5 +1,6 @@
 //! The window: sidebar, tab bar and content.
 
+mod acting;
 mod containers;
 mod content;
 mod details;
@@ -12,12 +13,13 @@ use std::{
     time::Duration,
 };
 
-use engine::{Container, ContainerStatus, ProfileState, Project, Snapshot};
+use engine::{Container, ContainerStatus, EngineError, ProfileState, Project, Snapshot};
 use gpui_kit::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
     ListState, ParentElement, Render, Styled, Subscription, Task, Window, div, px,
 };
 
+use acting::{Busy, Removal};
 use details::{Loaded, Selected};
 
 use crate::{
@@ -58,6 +60,10 @@ pub struct Shell {
     seen: BTreeSet<Option<String>>,
     selected: Option<Selected>,
     loaded: Option<Loaded>,
+    busy: BTreeMap<String, Busy>,
+    /// Why the last action on a container failed.
+    failed: BTreeMap<String, EngineError>,
+    removal: Option<Removal>,
     focus: FocusHandle,
     saving: Option<Task<()>>,
     _following: Task<()>,
@@ -139,6 +145,9 @@ impl Shell {
             seen: BTreeSet::new(),
             selected: None,
             loaded: None,
+            busy: BTreeMap::new(),
+            failed: BTreeMap::new(),
+            removal: None,
             focus,
             saving: None,
             _following: following,
@@ -147,6 +156,12 @@ impl Shell {
         };
         shell.show(snapshot, cx);
         shell
+    }
+
+    /// Whether the last action on this container failed.
+    #[must_use]
+    pub fn has_failed(&self, id: &str) -> bool {
+        self.failed.contains_key(id)
     }
 
     #[must_use]
@@ -158,6 +173,7 @@ impl Shell {
         self.snapshot = snapshot;
         self.projects = self.source.engine.projects(&self.snapshot.containers);
         self.order.update(&self.projects);
+        self.settle();
         self.names = list::names(&self.snapshot.containers);
         // In any other state an empty list says nothing about what exists.
         if self.snapshot.state == ProfileState::Connected {
@@ -392,7 +408,13 @@ impl Render for Shell {
             .id("shell")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &CloseDetails, _, cx| this.close_details(cx)))
+            .on_action(cx.listener(|this, _: &CloseDetails, window, cx| {
+                if this.removal.is_some() {
+                    this.close_removal(window, cx);
+                } else {
+                    this.close_details(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &GoBack, _, cx| {
                 this.nav.back(this.exists());
                 this.moved(cx);
@@ -419,6 +441,7 @@ impl Render for Shell {
                     this.moved(cx);
                 }
             }))
+            .relative()
             .size_full()
             .flex()
             .bg(tokens.chrome)
@@ -435,5 +458,6 @@ impl Render for Shell {
                     .child(self.render_tabs(cx))
                     .child(self.render_content(window, cx)),
             )
+            .children(self.render_removal(cx))
     }
 }

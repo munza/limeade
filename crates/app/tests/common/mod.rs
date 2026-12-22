@@ -1,18 +1,24 @@
 //! A window with made-up containers.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{cell::RefCell, future::ready, path::PathBuf, rc::Rc, sync::Arc};
 
-use colima_gui::{actions, saved::Saved, shell::Shell, source::Source};
+use colima_gui::{
+    actions,
+    saved::Saved,
+    shell::Shell,
+    source::{Answer, Backend, Source},
+};
 use engine::{
-    Config, Container, ContainerDetails, ContainerState, Engine, EngineError, Group, Health,
-    HostEnv, Loop, Port, ProfileState, Secret, Snapshot, Variable,
+    Action, Config, Confirmed, Container, ContainerDetails, ContainerState, Engine, EngineError,
+    Group, Health, HostEnv, Loop, Outcome, Plan, Port, ProfileState, Secret, Snapshot, Target,
+    Variable,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, Size, Task, WindowBounds,
     WindowOptions,
 };
 use time::{Duration, OffsetDateTime};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 pub(crate) fn container(project: Option<&str>, service: &str, state: ContainerState) -> Container {
     let name = project.map_or_else(|| service.to_owned(), |p| format!("{p}-{service}-1"));
@@ -93,7 +99,7 @@ pub(crate) fn engine() -> Engine {
 
 const SECRET: &str = "marked-secret-value";
 
-fn details(_: &str) -> Result<ContainerDetails, EngineError> {
+fn details() -> Result<ContainerDetails, EngineError> {
     let variable = |name: &str, value: &str| Variable {
         name: name.into(),
         value: Secret::new(value),
@@ -106,6 +112,75 @@ fn details(_: &str) -> Result<ContainerDetails, EngineError> {
     })
 }
 
+type Acting = (Vec<Target>, mpsc::Sender<Outcome>);
+
+/// Takes the engine's place: notes what is asked, and answers when the test says so.
+#[derive(Clone, Default)]
+pub(crate) struct Fake {
+    pub(crate) asked: Rc<RefCell<Vec<String>>>,
+    /// Actions that wait for their outcomes.
+    pub(crate) acting: Rc<RefCell<Vec<Acting>>>,
+    pub(crate) token: Rc<RefCell<String>>,
+}
+
+impl Backend for Fake {
+    fn retry_now(&self) {
+        self.asked.borrow_mut().push("retry".into());
+    }
+
+    fn details(&self, _: &str) -> Answer<ContainerDetails> {
+        Box::pin(ready(details()))
+    }
+
+    fn act(&self, action: Action, targets: Vec<Target>) -> mpsc::Receiver<Outcome> {
+        let names: Vec<_> = targets.iter().map(|target| target.name.as_str()).collect();
+        self.asked
+            .borrow_mut()
+            .push(format!("{action:?} {}", names.join(" ")));
+        let (send, receive) = mpsc::channel(16);
+        self.acting.borrow_mut().push((targets, send));
+        receive
+    }
+
+    fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan> {
+        Box::pin(ready(Ok(self.plan(ids))))
+    }
+
+    fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed> {
+        self.asked
+            .borrow_mut()
+            .push(format!("remove {} {token}", ids.join(" ")));
+        let plan = self.plan(ids);
+        Box::pin(ready(Ok(if plan.token == token {
+            let items = plan.items.into_iter();
+            Confirmed::Done(
+                items
+                    .map(|target| Outcome {
+                        target,
+                        result: Ok(()),
+                    })
+                    .collect(),
+            )
+        } else {
+            Confirmed::Changed(plan)
+        })))
+    }
+}
+
+impl Fake {
+    fn plan(&self, ids: Vec<String>) -> Plan {
+        let target = |id: String| Target {
+            name: id.clone(),
+            id,
+        };
+        Plan {
+            items: ids.into_iter().map(target).collect(),
+            warnings: vec!["It keeps data in an unnamed volume.".into()],
+            token: self.token.borrow().clone(),
+        }
+    }
+}
+
 pub(crate) type Opening = Task<gpui_kit::Result<(AnyWindowHandle, Entity<Shell>)>>;
 
 pub(crate) fn open(
@@ -113,6 +188,7 @@ pub(crate) fn open(
     saved: Saved,
     saved_path: Option<PathBuf>,
     snapshots: watch::Receiver<Snapshot>,
+    fake: Fake,
     cx: &mut App,
 ) -> Opening {
     gpui_kit::init(cx);
@@ -127,7 +203,11 @@ pub(crate) fn open(
         ..WindowOptions::default()
     };
     gpui_kit::open_window(options, cx, move |window, cx| {
-        let source = Source::fixed(engine(), snapshots, details);
+        let source = Source {
+            engine: engine(),
+            snapshots,
+            backend: Box::new(fake),
+        };
         cx.new(|cx| Shell::new(source, saved, saved_path, None, window, cx))
     })
 }

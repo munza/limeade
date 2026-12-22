@@ -18,6 +18,8 @@ use gpui_kit::{
 };
 use tokio::sync::watch;
 
+use common::Fake;
+
 fn main() {
     // `cargo nextest` first asks which tests there are.
     if std::env::args().any(|argument| argument == "--list") {
@@ -28,7 +30,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 7] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 9] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -60,11 +62,25 @@ fn main() {
             false,
             &["shop-server-1", "Open in a tab"],
         ),
+        (
+            "remove",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["Remove shop-admin-1"],
+        ),
+        (
+            "busy",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["shop", "Stop shop-db-1"],
+        ),
     ];
     for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
-            Arc::new(gpui_kit::assets::Assets),
+            Arc::new(colima_gui::assets::AppAssets),
             gpui_kit::platform::current_headless_renderer,
         );
         let (_sender, snapshots) = watch::channel(common::snapshot(common::containers()));
@@ -78,6 +94,7 @@ fn main() {
                 saved,
                 None,
                 snapshots,
+                Fake::default(),
                 cx,
             )
         });

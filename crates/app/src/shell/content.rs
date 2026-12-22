@@ -10,7 +10,7 @@ use crate::{
     nav::Filter,
     theme::Tokens,
     when,
-    widgets::{Control, icon_button, status_mark},
+    widgets::{Control, icon_button},
 };
 
 impl Shell {
@@ -96,7 +96,7 @@ impl Shell {
                         .rounded(px(7.))
                         .bg(tokens.hover)
                         .child("Try now")
-                        .on_click(cx.listener(|this, _, _, _| this.source.retry_now())),
+                        .on_click(cx.listener(|this, _, _, _| this.source.backend.retry_now())),
                 )
         })
     }
@@ -139,7 +139,7 @@ impl Shell {
                     .items_center()
                     .gap(px(9.))
                     .p(px(12.))
-                    .child(status_mark(container.status(), &tokens))
+                    .child(self.mark(container, &tokens))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)

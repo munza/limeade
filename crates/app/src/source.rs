@@ -1,23 +1,34 @@
-//! Where the window gets its data. The engine runs on Tokio threads; GPUI only reads channels.
+//! Where the window gets its data and sends its commands. The engine runs on Tokio threads; GPUI
+//! only reads channels.
 
 use std::{fmt, future::Future, io, pin::Pin};
 
-use engine::{ContainerDetails, Engine, EngineError, Snapshot, Watch};
-use tokio::{runtime::Runtime, sync::watch};
+use engine::{
+    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, Outcome, Plan, Snapshot,
+    Target, Watch,
+};
+use futures_util::StreamExt;
+use tokio::{
+    runtime::Runtime,
+    sync::{mpsc, watch},
+};
 
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, EngineError>>>>;
-type FixedDetails = Box<dyn Fn(&str) -> Result<ContainerDetails, EngineError>>;
+
+/// What the window asks of the engine. Tests answer in its place.
+pub trait Backend {
+    fn retry_now(&self);
+    fn details(&self, id: &str) -> Answer<ContainerDetails>;
+    /// One outcome per target, as each finishes. The channel closes after the last.
+    fn act(&self, action: Action, targets: Vec<Target>) -> mpsc::Receiver<Outcome>;
+    fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan>;
+    fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed>;
+}
 
 pub struct Source {
     pub engine: Engine,
     pub snapshots: watch::Receiver<Snapshot>,
-    from: From,
-}
-
-enum From {
-    /// The watch comes first, so that it ends before its runtime.
-    Live(Watch, Runtime),
-    Fixed(FixedDetails),
+    pub backend: Box<dyn Backend>,
 }
 
 impl fmt::Debug for Source {
@@ -42,38 +53,71 @@ impl Source {
         Ok(Self {
             engine,
             snapshots: watch.snapshots(),
-            from: From::Live(watch, runtime),
+            backend: Box::new(Live { watch, runtime }),
         })
     }
+}
 
-    /// Shows what a test sends.
-    pub fn fixed(
-        engine: Engine,
-        snapshots: watch::Receiver<Snapshot>,
-        details: impl Fn(&str) -> Result<ContainerDetails, EngineError> + 'static,
-    ) -> Self {
-        Self {
-            engine,
-            snapshots,
-            from: From::Fixed(Box::new(details)),
-        }
+/// The watch comes first, so that it ends before its runtime.
+struct Live {
+    watch: Watch,
+    runtime: Runtime,
+}
+
+impl Live {
+    fn ask<T, F>(&self, ask: impl FnOnce(Client) -> F + Send + 'static) -> Answer<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, EngineError>> + Send,
+    {
+        let client = self.watch.client();
+        let task = self.runtime.spawn(async move { ask(client?).await });
+        Box::pin(async move { task.await.unwrap_or_else(|_| Err(EngineError::stopped())) })
+    }
+}
+
+impl Backend for Live {
+    fn retry_now(&self) {
+        self.watch.retry_now();
     }
 
-    pub fn retry_now(&self) {
-        if let From::Live(watch, _) = &self.from {
-            watch.retry_now();
-        }
+    fn details(&self, id: &str) -> Answer<ContainerDetails> {
+        let id = id.to_owned();
+        self.ask(async move |client: Client| client.details(&id).await)
     }
 
-    pub fn details(&self, id: &str) -> Answer<ContainerDetails> {
-        match &self.from {
-            From::Fixed(details) => Box::pin(std::future::ready(details(id))),
-            From::Live(watch, runtime) => {
-                let client = watch.client();
-                let id = id.to_owned();
-                let task = runtime.spawn(async move { client?.details(&id).await });
-                Box::pin(async move { task.await.unwrap_or_else(|_| Err(EngineError::stopped())) })
+    fn act(&self, action: Action, targets: Vec<Target>) -> mpsc::Receiver<Outcome> {
+        let (send, receive) = mpsc::channel(16);
+        let client = self.watch.client();
+        self.runtime.spawn(async move {
+            let client = match client {
+                Ok(client) => client,
+                Err(error) => {
+                    for target in targets {
+                        let result = Err(error.clone());
+                        // The window is gone when nobody listens.
+                        if send.send(Outcome { target, result }).await.is_err() {
+                            return;
+                        }
+                    }
+                    return;
+                }
+            };
+            let mut outcomes = std::pin::pin!(client.act(action, targets));
+            let mut listening = true;
+            // Goes on without a window, so that a group is not left half done.
+            while let Some(outcome) = outcomes.next().await {
+                listening = listening && send.send(outcome).await.is_ok();
             }
-        }
+        });
+        receive
+    }
+
+    fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan> {
+        self.ask(async move |client: Client| client.plan_removal(&ids).await)
+    }
+
+    fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed> {
+        self.ask(async move |client: Client| client.remove(&ids, &token).await)
     }
 }

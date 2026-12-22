@@ -35,3 +35,10 @@
 - A container removed elsewhere in the meantime gives "It no longer exists", and the list refreshes.
 - Pressing a button twice sends one command.
 - The confirm token (13) has engine tests: the same state gives the same token, and a changed item, profile or action gives another.
+
+## As built
+
+- **Force stop** is an action of its own, `Kill`, and `colimactl kill`. The app offers it only on a container whose stop ran out of time: its own stop time plus 5 s.
+- A container that ends with exit code 0 right after its start counts as started. One-time jobs do that.
+- A row stays busy after Docker's answer until the next list, for 2 s at most.
+- `just live-write` runs the live tests. They use a local image with `alpine` in its name and pull nothing.

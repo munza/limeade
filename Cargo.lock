@@ -1159,6 +1159,7 @@ name = "colima-gui"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "futures-util",
  "gpui-kit",
  "serde",
  "tempfile",

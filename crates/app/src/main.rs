@@ -2,7 +2,10 @@
 
 use std::process::ExitCode;
 
-use colima_gui::{actions, layout, saved::Saved, settings::Settings, shell::Shell, source::Source};
+use colima_gui::{
+    actions, assets::AppAssets, layout, saved::Saved, settings::Settings, shell::Shell,
+    source::Source,
+};
 use engine::{Config, Engine, HostEnv};
 use gpui_kit::{
     AppContext, Bounds, QuitMode, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, point, px,
@@ -50,7 +53,7 @@ fn main() -> ExitCode {
     let saved = Saved::load(&saved_path);
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(AppAssets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             gpui_kit::init(cx);

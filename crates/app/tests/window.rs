@@ -12,26 +12,30 @@ mod window {
         saved::Saved,
         shell::Shell,
     };
-    use engine::{ContainerState, Snapshot};
+    use engine::{Container, ContainerState, EngineError, Outcome, Snapshot};
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, point, px, size,
         test::{TestQueryExt, TestWindowExt},
     };
     use tokio::sync::watch;
 
-    use crate::common::{container, containers, open, snapshot};
+    use crate::common::{Fake, container, containers, open, snapshot};
 
     struct Opened<'a> {
         window: AnyWindowHandle,
         shell: Entity<Shell>,
         send: watch::Sender<Snapshot>,
+        fake: Fake,
         cx: &'a mut TestAppContext,
     }
 
     impl<'a> Opened<'a> {
         fn new(saved: Saved, path: Option<PathBuf>, cx: &'a mut TestAppContext) -> Self {
             let (send, receive) = watch::channel(snapshot(containers()));
-            let opening = cx.update(|cx| open(size(px(1000.), px(700.)), saved, path, receive, cx));
+            let fake = Fake::default();
+            let engine = fake.clone();
+            let opening =
+                cx.update(|cx| open(size(px(1000.), px(700.)), saved, path, receive, engine, cx));
             cx.run_until_parked();
             let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
             let result = opened.clone();
@@ -43,6 +47,7 @@ mod window {
                 window,
                 shell,
                 send,
+                fake,
                 cx,
             }
         }
@@ -316,5 +321,118 @@ mod window {
             copied.as_deref(),
             Some("docker --context colima compose up -d")
         );
+    }
+
+    impl Opened<'_> {
+        fn asked(&self) -> Vec<String> {
+            self.fake.asked.borrow().clone()
+        }
+
+        /// Ends the oldest action, with these containers failing.
+        fn finish(&mut self, fail: &[&str]) {
+            let (targets, send) = self.fake.acting.borrow_mut().remove(0);
+            for target in targets {
+                let failed = fail.contains(&target.name.as_str());
+                let result = if failed {
+                    Err(EngineError::stopped())
+                } else {
+                    Ok(())
+                };
+                send.try_send(Outcome { target, result }).unwrap();
+            }
+            drop(send);
+            self.cx.run_until_parked();
+        }
+
+        fn show(&mut self, containers: Vec<Container>) {
+            self.send.send(snapshot(containers)).unwrap();
+            self.cx.run_until_parked();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn pressing_twice_sends_one_command(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Stop shop-db-1");
+        app.click("Stop shop-db-1");
+        assert_eq!(app.asked(), ["Stop shop-db-1"]);
+        assert!(
+            !app.shows("Details of shop-db-1"),
+            "the button is not the row"
+        );
+        app.finish(&[]);
+        app.click("Stop shop-db-1");
+        assert_eq!(app.asked().len(), 1, "until the next list");
+        app.show(containers());
+        app.click("Stop shop-db-1");
+        assert_eq!(app.asked().len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn a_projects_buttons_leave_the_nested_ones_alone(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Start 1 stopped in shop");
+        assert_eq!(app.asked(), ["Start shop-admin-1"]);
+        assert!(app.shows("shop is busy"));
+        app.finish(&[]);
+        app.show(containers());
+        app.click("Stop 3 running in shop");
+        let asked = "Stop shop-server-1 shop-db-1 shop-mailer-1";
+        assert_eq!(app.asked()[1], asked, "the looping one too");
+        app.finish(&["shop-db-1"]);
+        assert!(app.shows("2 stopped, shop / db did not"));
+        assert!(app.shows("Nothing is stopped in blog"));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_start_says_why_until_the_next_one(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Start shop-admin-1");
+        app.finish(&["shop-admin-1"]);
+        assert!(app.shows("The request was stopped. Try again"));
+        app.show(containers());
+        let failed = |app: &mut Opened<'_>| {
+            app.shell
+                .read_with(app.cx, |shell, _| shell.has_failed("id-shop-admin-1"))
+        };
+        assert!(failed(&mut app), "a new list alone does not clear it");
+        app.click("Start shop-admin-1");
+        assert!(!failed(&mut app));
+    }
+
+    #[gpui_kit::test]
+    fn removing_asks_first(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Remove shop-admin-1");
+        assert!(app.shows("Remove shop / admin?"));
+        app.press("escape");
+        assert!(!app.shows("Remove shop / admin?") && app.asked().is_empty());
+
+        app.click("Remove shop-admin-1");
+        *app.fake.token.borrow_mut() = "new".into();
+        app.click("Remove");
+        assert_eq!(app.asked(), ["remove id-shop-admin-1 "]);
+        assert!(
+            app.shows("Remove shop / admin?"),
+            "the plan changed, so it asks again"
+        );
+        app.click("Remove");
+        assert_eq!(app.asked()[1], "remove id-shop-admin-1 new");
+        assert!(!app.shows("Remove shop / admin?"));
+    }
+
+    #[gpui_kit::test]
+    fn an_old_action_does_not_free_a_newer_one(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Stop shop-db-1");
+        app.finish(&[]);
+        app.show(containers());
+        app.click("Stop shop-db-1");
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(3));
+        app.cx.run_until_parked();
+        app.click("Stop shop-db-1");
+        assert_eq!(app.asked().len(), 2, "the second is still running");
     }
 }

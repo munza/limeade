@@ -10,14 +10,14 @@ use gpui_kit::{
     px,
 };
 
-use super::Shell;
+use super::{Shell, acting::failure_word};
 use crate::{
     layout,
     list::Item,
     nav::{Filter, Place},
     theme::Tokens,
     tree, when,
-    widgets::{badge, icon, link, status_mark, status_word},
+    widgets::{badge, busy_mark, icon, link, status_mark, status_word},
 };
 
 /// Space between two panels. Part of a line, because the list ignores a line's margin.
@@ -50,7 +50,7 @@ impl Shell {
             Some(Item::Titles) => Self::render_titles(wide, &Tokens::of(cx)),
             Some(Item::Header { project, open }) => {
                 match self.projects.iter().find(|found| found.name == *project) {
-                    Some(project) => Self::render_header(index, project, *open, cx),
+                    Some(project) => self.render_header(index, project, *open, cx),
                     None => div().into_any_element(),
                 }
             }
@@ -75,12 +75,14 @@ impl Shell {
                     .child(name_column().child("Name"))
                     .when(wide, |row| row.child(image_column().child("Image")))
                     .child(port_column().child("Port"))
-                    .child(since_column().child("Since")),
+                    .child(since_column().child("Since"))
+                    .child(div().w(px(84.)).flex_none()),
             )
             .into_any_element()
     }
 
     fn render_header(
+        &self,
         index: usize,
         project: &Project,
         open: bool,
@@ -129,6 +131,8 @@ impl Shell {
                         .text_color(tokens.bad),
                 )
             })
+            .child(div().flex_1())
+            .child(self.project_tools(project, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.list_folds.remove(&name) {
                     this.list_folds.insert(name.clone());
@@ -172,16 +176,19 @@ impl Shell {
                     row.hover(move |s| s.bg(hover))
                 }
             })
-            .child(status_mark(container.status(), &tokens))
+            .child(self.mark(container, &tokens))
             .child(
                 name_column()
                     .flex()
                     .gap(px(8.))
-                    .child(div().min_w_0().truncate().child(self.name(container)))
-                    .children(
-                        why(container)
-                            .map(|why| div().flex_none().text_color(tokens.ink3).child(why)),
-                    ),
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w_full()
+                            .truncate()
+                            .child(self.name(container)),
+                    )
+                    .child(self.explain(container, &tokens)),
             )
             .when(wide, |row| {
                 row.child(
@@ -195,6 +202,7 @@ impl Shell {
             })
             .child(render_port(container, cx))
             .child(since_column().text_color(tokens.ink2).child(age(container)))
+            .child(self.row_tools(container, cx))
             .on_click(
                 cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
                     let Some(container) = this.container(&id).cloned() else {
@@ -211,6 +219,24 @@ impl Shell {
             .when(slice == Slice::Last, |line| line.pb(px(GAP)))
             .child(panel(slice, &tokens).child(row))
             .into_any_element()
+    }
+
+    pub(super) fn mark(&self, container: &Container, tokens: &Tokens) -> AnyElement {
+        if self.is_busy(&container.id) {
+            busy_mark(tokens)
+        } else {
+            status_mark(container.status(), tokens)
+        }
+    }
+
+    /// What the mark does not say: a failed action first.
+    fn explain(&self, container: &Container, tokens: &Tokens) -> Div {
+        // Gives way to the name when there is no space for both.
+        let text = div().flex_1().min_w_0().truncate().text_color(tokens.ink3);
+        match self.failed.get(&container.id) {
+            Some(error) => text.text_color(tokens.bad).child(failure_word(error)),
+            None => text.children(why(container)),
+        }
     }
 
     /// Above the list of a single project: what it is, how it is and where it comes from.
@@ -286,7 +312,9 @@ impl Shell {
                                 .text_size(px(15.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(tree::label(project).to_owned()),
-                        ),
+                        )
+                        .child(div().flex_1())
+                        .child(self.project_tools(project, cx)),
                 )
                 .child(field("Status").child(state.join(", ")))
                 .children(file.map(|file| {

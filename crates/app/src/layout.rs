@@ -24,7 +24,7 @@ pub fn sidebar_width(wanted: f32, window: f32) -> f32 {
 
 pub const DETAILS: f32 = 288.;
 /// Narrower lists leave the image out.
-pub const SHOW_IMAGE: f32 = 640.;
+pub const SHOW_IMAGE: f32 = 720.;
 
 /// The ports that can be opened in a browser, each once.
 #[must_use]
