@@ -8,7 +8,13 @@ use gpui_kit::{
     base::TestSupportExt, div, prelude::FluentBuilder, px,
 };
 
-use super::{Shell, asking::Ask, menu::Menu, new_profile::New};
+use super::{
+    Shell,
+    asking::Ask,
+    discarding::{Discard, Users},
+    menu::Menu,
+    new_profile::New,
+};
 use crate::{
     layout::sized,
     theme::Tokens,
@@ -19,6 +25,8 @@ pub(super) enum Dialog {
     Menu(Menu),
     Ask(Ask),
     New(New),
+    Discard(Discard),
+    Users(Users),
     /// What it shows is in [`super::setup::Setup`], like the screen that covers the window.
     Tools,
     /// As above, in [`super::preferences::Preferences`].
@@ -119,6 +127,8 @@ impl Shell {
             Some(Dialog::Menu(menu)) => &menu.ring,
             Some(Dialog::Ask(ask)) => &ask.ring,
             Some(Dialog::New(new)) => &new.ring,
+            Some(Dialog::Discard(discard)) => &discard.ring,
+            Some(Dialog::Users(users)) => &users.ring,
             Some(Dialog::Tools) => self.setup_ring(),
             Some(Dialog::Settings) => self.settings_ring(),
             None if self.is_covered() => self.setup_ring(),
@@ -137,6 +147,8 @@ impl Shell {
             Dialog::Menu(menu) => self.render_menu(menu, window, cx),
             Dialog::Ask(ask) => self.render_ask(ask, window, cx),
             Dialog::New(new) => self.render_new_profile(new, window, cx),
+            Dialog::Discard(discard) => self.render_discard(discard, window, cx),
+            Dialog::Users(users) => self.render_users_dialog(users, window, cx),
             Dialog::Tools => self.render_tools_dialog(window, cx),
             Dialog::Settings => self.render_preferences(window, cx),
         })

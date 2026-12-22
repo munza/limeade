@@ -17,6 +17,10 @@ gpui_kit::actions!(
         ShowShortcuts,
         Dismiss,
         GoToContainers,
+        GoToVolumes,
+        GoToImages,
+        GoToNetworks,
+        Tick,
         GoBack,
         GoForward,
         NextTab,
@@ -142,6 +146,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut::new("Search", &["cmd-p"], |_| Box::new(Search)).in_reach(Reach::Everywhere),
     Shortcut::new("All actions", &["cmd-k"], |_| Box::new(ShowActions)).in_reach(Reach::Everywhere),
     Shortcut::new("Containers", &["cmd-1"], |_| Box::new(GoToContainers)),
+    Shortcut::new("Volumes", &["cmd-2"], |_| Box::new(GoToVolumes)),
+    Shortcut::new("Images", &["cmd-3"], |_| Box::new(GoToImages)),
+    Shortcut::new("Networks", &["cmd-4"], |_| Box::new(GoToNetworks)),
     Shortcut::new("Back", &["cmd-["], |_| Box::new(GoBack)),
     Shortcut::new("Forward", &["cmd-]"], |_| Box::new(GoForward)),
     Shortcut::new(
@@ -195,9 +202,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut::new("Show all panes", &["cmd-0"], |_| Box::new(ShowPanes)),
     Shortcut::new("Restart", &["cmd-r"], |_| Box::new(Restart)),
     Shortcut::new("Start or stop", &["cmd-."], |_| Box::new(StartOrStop)),
-    Shortcut::new("Remove a stopped container", &["cmd-backspace"], |_| {
+    Shortcut::new("Remove what is not in use", &["cmd-backspace"], |_| {
         Box::new(Remove)
     }),
+    Shortcut::new("Tick a volume, image or network", &["space"], |_| {
+        Box::new(Tick)
+    })
+    .shown("Space"),
     Shortcut::new("Open port", &["cmd-o"], |_| Box::new(OpenPort)),
     Shortcut::new("Copy the container's ID", &["cmd-shift-c"], |_| {
         Box::new(CopyId)
@@ -254,6 +265,11 @@ pub fn init(cx: &mut App) {
         Menu::new("View").items([
             MenuItem::action("Search…", Search),
             MenuItem::action("All Actions…", ShowActions),
+            MenuItem::separator(),
+            MenuItem::action("Containers", GoToContainers),
+            MenuItem::action("Volumes", GoToVolumes),
+            MenuItem::action("Images", GoToImages),
+            MenuItem::action("Networks", GoToNetworks),
             MenuItem::separator(),
             MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
             MenuItem::action("Show All Panes", ShowPanes),

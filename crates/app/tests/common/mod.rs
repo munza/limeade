@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     future::ready,
     path::PathBuf,
     rc::Rc,
@@ -16,10 +17,11 @@ use colima_gui::{
 };
 use engine::{
     Action, Config, Confirmed, Container, ContainerDetails, ContainerState, Engine, EngineError,
-    ErrorCode, Group, Health, HostEnv, InstallProgress, LogLine, LogStream, LogUpdate, Loop,
-    NewProfile, Outcome, Plan, Port, Profile, ProfileChange, ProfileConfirmed, ProfileInfo,
-    ProfileOverview, ProfilePlan, ProfileState, Progress, Reading, Secret, Sizes, Snapshot, Stats,
-    Target, Tool, ToolState, Tools, Variable, Volumes,
+    ErrorCode, Group, Health, HostEnv, InstallProgress, LogLine, LogStream, LogUpdate, Loop, Mount,
+    MountKind, NewProfile, Outcome, Owner, Plan, Port, Profile, ProfileChange, ProfileConfirmed,
+    ProfileInfo, ProfileOverview, ProfilePlan, ProfileState, Progress, Reading, Resource,
+    ResourceKind, ResourceStatus, Secret, Sizes, Snapshot, Stats, Target, Tool, ToolState, Tools,
+    Variable, Volumes,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, Size, Task, WindowBounds,
@@ -65,6 +67,14 @@ pub(crate) fn containers() -> Vec<Container> {
         public: Some(5100),
         protocol: "tcp",
     }];
+    server.networks = vec!["shop_default".into()];
+    server.mounts = vec![Mount {
+        kind: MountKind::Volume,
+        name: Some("packages".into()),
+        source: "/v".into(),
+        destination: "/packages".into(),
+        writable: true,
+    }];
     let mut sick = container(Some("shop-wt-fix_102_0123abcd"), "server", Running);
     sick.health = Some(Health::Unhealthy);
     vec![
@@ -78,6 +88,72 @@ pub(crate) fn containers() -> Vec<Container> {
         sick,
         container(None, "search-mock", Exited),
     ]
+}
+
+/// Of an unnamed volume.
+pub(crate) const UNNAMED: &str = "5b20e4c1a7d38f96020b4d6e8fa1c3b5d7e9f1032547698badcfe1032547691c";
+
+/// `owner` is a project, or `*` for several and nothing for none.
+pub(crate) fn resource(
+    kind: ResourceKind,
+    id: &str,
+    owner: &str,
+    status: ResourceStatus,
+    users: &[&str],
+) -> Resource {
+    let user = |name: &&str| Target {
+        id: format!("id-{name}"),
+        name: (*name).to_owned(),
+    };
+    Resource {
+        kind,
+        id: id.into(),
+        name: if id == UNNAMED { &id[..12] } else { id }.into(),
+        tags: vec![],
+        owner: match owner {
+            "*" => Owner::Shared,
+            "" => Owner::Nobody,
+            project => Owner::Project(project.into()),
+        },
+        status,
+        likely_data: false,
+        used_by: users.iter().map(user).collect(),
+        size: (kind == ResourceKind::Image).then_some(700 << 20),
+        created_at: None,
+    }
+}
+
+/// Every status, a project that only left a network, and things that several projects use.
+fn resources() -> BTreeMap<ResourceKind, Vec<Resource>> {
+    use ResourceKind::{Image, Network, Volume};
+    use ResourceStatus::{InUse, LikelyData, Rebuildable, Unknown, Unused};
+    let worktree = "shop-wt-fix_101_0123abcd";
+    let both = ["shop-server-1", "shop-wt-fix_101_0123abcd-server-1"];
+    let mut server = resource(Image, "sha256:1", "*", InUse, &both);
+    server.name = "server:dev".into();
+    server.tags = vec!["server:dev".into()];
+    let mut old = resource(Image, "sha256:2", "", Unused, &[]);
+    old.name = "tools:1".into();
+    old.tags = vec!["tools:1".into(), "tools:latest".into()];
+    let volumes = vec![
+        resource(Volume, UNNAMED, "", Unknown, &[]),
+        resource(Volume, "fix_101-venv", worktree, Rebuildable, &[]),
+        resource(Volume, "old_postgres", "shop", LikelyData, &[]),
+        resource(Volume, "packages", "*", InUse, &both),
+        resource(Volume, "shop-venv", "shop", Rebuildable, &[]),
+        resource(Volume, "shop_node_modules", "shop", Rebuildable, &[]),
+        resource(Volume, "shop_pgdata", "shop", InUse, &["shop-db-1"]),
+    ];
+    let networks = vec![
+        resource(Network, "left_default", "left", Unused, &[]),
+        resource(Network, "shop_default", "shop", InUse, &["shop-server-1"]),
+    ];
+    [
+        (Volume, volumes),
+        (Image, vec![server, old]),
+        (Network, networks),
+    ]
+    .into()
 }
 
 pub(crate) fn snapshot(containers: Vec<Container>) -> Snapshot {
@@ -144,6 +220,9 @@ pub(crate) struct Fake {
     pub(crate) loses_data: Rc<Cell<bool>>,
     pub(crate) tools: Rc<RefCell<Tools>>,
     pub(crate) installing: Rc<RefCell<Vec<mpsc::Sender<InstallProgress>>>>,
+    pub(crate) resources: Rc<RefCell<BTreeMap<ResourceKind, Vec<Resource>>>>,
+    /// How often the volumes were listed.
+    pub(crate) listed: Rc<Cell<usize>>,
 }
 
 impl Default for Fake {
@@ -164,6 +243,8 @@ impl Default for Fake {
             loses_data: Rc::default(),
             tools: Rc::new(RefCell::new(tools(&[], true))),
             installing: Rc::default(),
+            resources: Rc::new(RefCell::new(resources())),
+            listed: Rc::default(),
         }
     }
 }
@@ -260,6 +341,48 @@ impl Backend for Fake {
         } else {
             Confirmed::Changed(plan)
         })))
+    }
+
+    fn resources(&self, kind: ResourceKind) -> Answer<Vec<Resource>> {
+        if kind == ResourceKind::Volume {
+            self.listed.set(self.listed.get() + 1);
+        }
+        let found = self.resources.borrow().get(&kind).cloned();
+        Box::pin(ready(Ok(found.unwrap_or_default())))
+    }
+
+    fn volume_sizes(&self) -> Answer<BTreeMap<String, u64>> {
+        let all = self.resources.borrow();
+        let volumes = all.get(&ResourceKind::Volume).into_iter().flatten();
+        let sizes = (1..).zip(volumes);
+        let sizes = sizes.map(|(count, one): (u64, _)| (one.id.clone(), (count * 300) << 20));
+        Box::pin(ready(Ok(sizes.collect())))
+    }
+
+    fn plan_resources(&self, kind: ResourceKind, ids: Vec<String>) -> Answer<Plan> {
+        Box::pin(ready(Ok(self.resource_plan(kind, &ids))))
+    }
+
+    fn remove_resources(
+        &self,
+        kind: ResourceKind,
+        ids: Vec<String>,
+        token: String,
+        typed: Option<String>,
+    ) -> Answer<Confirmed> {
+        self.note(format!("discard {} {typed:?}", ids.join(" ")));
+        let plan = self.resource_plan(kind, &ids);
+        if plan.token != token {
+            return Box::pin(ready(Ok(Confirmed::Changed(plan))));
+        }
+        let mut all = self.resources.borrow_mut();
+        let list = all.entry(kind).or_default();
+        list.retain(|one| !ids.contains(&one.id));
+        let done = plan.items.into_iter().map(|target| Outcome {
+            target,
+            result: Ok(()),
+        });
+        Box::pin(ready(Ok(Confirmed::Done(done.collect()))))
     }
 
     fn switch(&self, profile: &str) -> watch::Receiver<Snapshot> {
@@ -420,6 +543,33 @@ impl Fake {
             }),
             can_keep_data: !self.loses_data.get(),
             token: format!("{kind} {}", self.token.borrow()),
+        }
+    }
+
+    fn resource_plan(&self, kind: ResourceKind, ids: &[String]) -> Plan {
+        let all = self.resources.borrow();
+        let found = all.get(&kind).into_iter().flatten();
+        let found: Vec<_> = found.filter(|one| ids.contains(&one.id)).collect();
+        let data = found.iter().find(|one| one.status.needs_name());
+        Plan {
+            items: found
+                .iter()
+                .map(|one| Target {
+                    id: one.id.clone(),
+                    name: one.name.clone(),
+                })
+                .collect(),
+            warnings: data
+                .map(|one| {
+                    format!(
+                        "{} is named like a database. Its data cannot be brought back.",
+                        one.name
+                    )
+                })
+                .into_iter()
+                .collect(),
+            token: self.token.borrow().clone(),
+            type_name: data.map(|one| one.name.clone()),
         }
     }
 

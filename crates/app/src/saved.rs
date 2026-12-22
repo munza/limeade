@@ -74,7 +74,9 @@ impl Saved {
         let open = |saved: &SavedProfile| Open {
             tabs: saved.tabs.clone(),
             active: saved.active.clone(),
-            filter: saved.filter.clone(),
+            // The app opens with the containers.
+            filter: saved.filter.for_containers(),
+            section: None,
             colima: false,
         };
         self.profiles

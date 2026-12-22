@@ -13,7 +13,7 @@ use gpui_kit::{
 use time::OffsetDateTime;
 
 use super::Shell;
-use crate::{list::Item, theme::Tokens};
+use crate::{list::Item, nav::Filter, theme::Tokens};
 
 /// What a chart shows.
 const HISTORY: Duration = Duration::from_secs(60);
@@ -127,8 +127,16 @@ impl Shell {
 
     /// The containers whose numbers can be seen: a project's line shows the sum of its own.
     fn in_view(&self) -> Vec<&Container> {
-        if !self.shows_containers() {
+        if !self.shows_list() {
             return vec![];
+        }
+        if self.section().is_some() {
+            // Only the panel of a single project shows them there.
+            let filter = &self.nav.open().filter;
+            let all = self.snapshot.containers.iter();
+            return all
+                .filter(|c| *filter != Filter::All && filter.shows(c.project.as_deref()))
+                .collect();
         }
         if let Some(tab) = self.nav.active_tab() {
             let shown = self.panes(&tab.id).shows(super::panes::Pane::Stats);
@@ -150,7 +158,10 @@ impl Shell {
         let mut seen: Vec<&Container> = selected.into_iter().collect();
         for line in lines {
             match line {
-                Item::Titles => {}
+                Item::Titles
+                | Item::GroupTitles(_)
+                | Item::Group { .. }
+                | Item::Resource { .. } => {}
                 Item::Header { project, .. } => {
                     seen.extend(all.iter().filter(|container| container.project == *project));
                 }
@@ -158,7 +169,7 @@ impl Shell {
             }
         }
         // The panel above a single project shows its sum too.
-        if self.nav.open().filter != crate::nav::Filter::All {
+        if self.nav.open().filter != Filter::All {
             let filter = &self.nav.open().filter;
             seen.extend(all.iter().filter(|c| filter.shows(c.project.as_deref())));
         }

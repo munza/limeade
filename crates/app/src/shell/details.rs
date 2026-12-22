@@ -1,4 +1,4 @@
-use engine::{Container, ContainerDetails, ContainerStatus, EngineError, Mount};
+use engine::{Container, ContainerDetails, ContainerStatus, EngineError, Mount, ResourceKind};
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Task, Window, accesskit::Role,
@@ -13,7 +13,7 @@ use crate::{
     nav::{Filter, Place},
     theme::Tokens,
     when,
-    widgets::{icon_button, link, status_word, tight_ring},
+    widgets::{Control, icon_button, link, status_word, tight_ring},
 };
 
 /// The container whose details are at the right of the list.
@@ -207,7 +207,12 @@ impl Shell {
         let mut fields: Vec<Div> = self.render_failure(container, cx).into_iter().collect();
         fields.extend([
             field("Status", &tokens).child(value().child(state(container))),
-            field("Image", &tokens).child(value().child(mono(container.image.clone()))),
+            field("Image", &tokens).child(value().flex().child(self.render_use(
+                ResourceKind::Image,
+                &container.image_id,
+                &container.image,
+                cx,
+            ))),
         ]);
         // A tab has a pane for these.
         if self.nav.active_tab().is_none()
@@ -259,7 +264,15 @@ impl Shell {
                 .mounts
                 .iter()
                 .filter(|mount| keep(mount))
-                .map(|mount| mono(format!("{} → {}", from(mount), mount.destination)))
+                .map(|mount| match &mount.name {
+                    Some(name) => div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .child(self.render_use(ResourceKind::Volume, name, name, cx))
+                        .child(mono(format!("→ {}", mount.destination)).text_color(tokens.ink3)),
+                    None => mono(format!("{} → {}", from(mount), mount.destination)),
+                })
                 .collect::<Vec<_>>()
         };
         for (label, lines) in [
@@ -267,7 +280,14 @@ impl Shell {
             ("Folders", mounts(|mount| mount.name.is_none())),
             (
                 "Networks",
-                container.networks.iter().cloned().map(mono).collect(),
+                container
+                    .networks
+                    .iter()
+                    .map(|name| {
+                        let to = self.render_use(ResourceKind::Network, name, name, cx);
+                        div().flex().child(to)
+                    })
+                    .collect(),
             ),
         ] {
             if !lines.is_empty() {
@@ -322,6 +342,25 @@ impl Shell {
             .gap(px(7.))
             .children(fields)
             .into_any_element()
+    }
+
+    /// A link to something that the container uses.
+    fn render_use(
+        &self,
+        kind: ResourceKind,
+        key: &str,
+        name: &str,
+        cx: &Context<'_, Self>,
+    ) -> Control {
+        let tokens = Tokens::of(cx);
+        let here = self.cursor.is_at(&Spot::Uses(kind, key.to_owned()));
+        let key = key.to_owned();
+        let id = gpui_kit::ElementId::Name(format!("uses-{}-{key}", kind.word()).into());
+        tight_ring(link(id, name.to_owned(), cx), here, &tokens)
+            .max_w_full()
+            .font_family(tokens.mono_font.clone())
+            .text_size(tokens.mono_size)
+            .on_click(cx.listener(move |this, _, _, cx| this.show_resource(kind, &key, cx)))
     }
 
     fn render_environment(

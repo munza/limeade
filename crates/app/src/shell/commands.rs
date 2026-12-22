@@ -1,14 +1,17 @@
 //! What can be done now, for the shortcuts and for the list of all actions.
 
-use engine::{Action as Act, Container, ProfileState, Project, Sizes};
+use engine::{
+    Action as Act, Container, Owner, ProfileState, Project, ResourceKind, ResourceStatus, Sizes,
+};
 use gpui_kit::{Action, ClipboardItem, Context, Window};
 
 use super::{Shell, asking::Wanted, keyboard::Spot};
 use crate::{
     actions::{
         self, CloseTab, CopyId, CopyLines, FilterLogs, FollowLogs, GoBack, GoForward,
-        GoToContainers, NextTab, OpenLogs, OpenPort, PreviousTab, Quit, Remove, Restart, Search,
-        ShowPanes, ShowSettings, ShowShortcuts, StartOrStop, ToggleSidebar,
+        GoToContainers, GoToImages, GoToNetworks, GoToVolumes, NextTab, OpenLogs, OpenPort,
+        PreviousTab, Quit, Remove, Restart, Search, ShowPanes, ShowSettings, ShowShortcuts,
+        StartOrStop, Tick, ToggleSidebar,
     },
     layout,
     nav::{Filter, Place},
@@ -25,6 +28,10 @@ pub(super) enum Run {
     CopyId(String),
     Port(u16),
     Project(Option<String>),
+    Tick(ResourceKind, String),
+    TickAll(ResourceKind, Owner, bool),
+    Discard(ResourceKind, Vec<String>),
+    Users(ResourceKind, String),
     Retry,
     StartProfile,
     AskProfile(Wanted),
@@ -94,7 +101,7 @@ impl Shell {
             (_, Some(Spot::Header(name)), _) => name.clone(),
             (.., Filter::Project(name)) => Some(name.clone()),
             (.., Filter::NoProject) => None,
-            (.., Filter::All) => return None,
+            (.., Filter::All | Filter::Shared) => return None,
         };
         self.projects.iter().find(|project| project.name == name)
     }
@@ -116,7 +123,15 @@ impl Shell {
             title: "App".into(),
             entries: self.app_commands(),
         };
-        let groups = container.into_iter().chain(project).chain([colima, app]);
+        let resource = self
+            .section()
+            .filter(|_| self.shows_list())
+            .map(|kind| Group {
+                title: super::resources::section_name(Some(kind)).into(),
+                entries: self.resource_commands(kind),
+            });
+        let first = container.into_iter().chain(project).chain(resource);
+        let groups = first.chain([colima, app]);
         groups.filter(|group| !group.entries.is_empty()).collect()
     }
 
@@ -156,6 +171,56 @@ impl Shell {
             });
         }
         entries.push(entry("Copy ID", Run::CopyId(id())).key(|| Box::new(CopyId)));
+        entries
+    }
+
+    fn resource_commands(&self, kind: ResourceKind) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        let owner = self.current_owner();
+        let ticked = owner.as_ref().map(|owner| self.ticked_in(kind, owner));
+        let ticked = ticked.unwrap_or_default();
+        if !ticked.is_empty() && !self.is_lost() {
+            let name = format!("Remove the {} selected…", ticked.len());
+            let remove = entry(name, Run::Discard(kind, ticked.clone()));
+            entries.push(remove.key(|| Box::new(Remove)));
+        }
+        if let Some(one) = self.current_resource() {
+            let id = || one.id.clone();
+            if one.status.in_bulk() {
+                let verb = if self.is_ticked(kind, &one.id) {
+                    "Unselect"
+                } else {
+                    "Select"
+                };
+                let tick = entry(format!("{verb} {}", one.name), Run::Tick(kind, id()));
+                entries.push(tick.key(|| Box::new(Tick)));
+            }
+            if one.status != ResourceStatus::InUse && !self.is_lost() {
+                let name = format!("Remove {}…", one.name);
+                let remove = entry(name, Run::Discard(kind, vec![id()]));
+                entries.push(if ticked.is_empty() {
+                    remove.key(|| Box::new(Remove))
+                } else {
+                    remove
+                });
+            }
+            if !one.used_by.is_empty() {
+                entries.push(entry("Show what uses it", Run::Users(kind, id())));
+            }
+        }
+        if let Some(owner) = owner {
+            let removable = self.removable_in(kind, &owner);
+            if removable > ticked.len() {
+                let name = format!("Select all {removable} removable");
+                entries.push(entry(name, Run::TickAll(kind, owner.clone(), true)));
+            }
+            if !ticked.is_empty() {
+                entries.push(entry(
+                    "Clear the selection",
+                    Run::TickAll(kind, owner, false),
+                ));
+            }
+        }
         entries
     }
 
@@ -227,6 +292,9 @@ impl Shell {
                 .then(|| entry("Close the message", Run::CloseNotice)),
             Some(window("Search", || Box::new(Search))),
             Some(window("Containers", || Box::new(GoToContainers))),
+            Some(window("Volumes", || Box::new(GoToVolumes))),
+            Some(window("Images", || Box::new(GoToImages))),
+            Some(window("Networks", || Box::new(GoToNetworks))),
             self.nav
                 .can_go_back(self.exists())
                 .then(|| window("Back", || Box::new(GoBack))),
@@ -255,7 +323,7 @@ impl Shell {
         entries.into_iter().flatten().collect()
     }
 
-    /// Does what a container's shortcut asks, or nothing when that is not possible now.
+    /// Does what a shortcut asks of a container or another item, or nothing when that is not possible now.
     pub(super) fn press(
         &mut self,
         action: &dyn Action,
@@ -265,9 +333,12 @@ impl Shell {
         if self.is_asking() || self.overlay.is_some() {
             return;
         }
-        let entries = self
-            .current()
-            .map(|container| self.container_commands(container));
+        let entries = match self.section().filter(|_| self.shows_list()) {
+            Some(kind) => Some(self.resource_commands(kind)),
+            None => self
+                .current()
+                .map(|container| self.container_commands(container)),
+        };
         let found = entries.into_iter().flatten().find(|entry| {
             entry
                 .shortcut
@@ -299,6 +370,10 @@ impl Shell {
             Run::CopyId(id) => cx.write_to_clipboard(ClipboardItem::new_string(id)),
             Run::Port(port) => cx.open_url(&layout::url(port)),
             Run::Project(name) => self.go(Place::List(Filter::project(name.as_deref())), cx),
+            Run::Tick(kind, id) => self.toggle_tick(kind, &id, cx),
+            Run::TickAll(kind, owner, on) => self.tick_all(kind, &owner, on, cx),
+            Run::Discard(kind, ids) => self.ask_discard(kind, ids, window, cx),
+            Run::Users(kind, id) => self.show_users(kind, &id, window, cx),
             Run::StartProfile => {
                 let profile = self.nav.profile().to_owned();
                 self.start_profile(&profile, Sizes::default(), false, cx);

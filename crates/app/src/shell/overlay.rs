@@ -1,5 +1,6 @@
 //! Search, the list of all actions and the list of shortcuts, over the window.
 
+use engine::ResourceKind;
 use gpui_kit::{
     AnyElement, AppContext, Context, Entity, FocusHandle, FontWeight, InteractiveElement,
     IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
@@ -13,7 +14,7 @@ use gpui_kit::{
     div, px,
 };
 
-use super::{Shell, commands::Group};
+use super::{Shell, commands::Group, resources::KINDS};
 use crate::{
     actions::SHORTCUTS,
     layout::sized,
@@ -107,23 +108,23 @@ impl Shell {
             other: format!("{} {}", container.name, container.image),
             goal: Goal::Container(container.id.clone()),
         });
-        projects.chain(containers).collect()
+        let resources = KINDS.into_iter().flat_map(|kind| {
+            let all = self.resources_of(kind).unwrap_or_default().iter();
+            all.map(move |one| Entry {
+                name: one.name.clone(),
+                other: format!("{} {}", one.id, one.tags.join(" ")),
+                goal: Goal::Resource(kind, one.id.clone()),
+            })
+        });
+        projects.chain(containers).chain(resources).collect()
     }
 
     /// Shows a search result: a project's list, or a container with its details.
     fn reach(&mut self, goal: &Goal, cx: &mut Context<'_, Self>) {
         match goal {
             Goal::Project(name) => self.go(Place::List(Filter::project(name.as_deref())), cx),
-            Goal::Container(id) => {
-                if let Some(container) = self.container(id).cloned() {
-                    self.go(
-                        Place::List(Filter::project(container.project.as_deref())),
-                        cx,
-                    );
-                    self.select(&container, cx);
-                    self.show_line(id, cx);
-                }
-            }
+            Goal::Container(id) => self.show_container(id, cx),
+            Goal::Resource(kind, id) => self.show_resource(*kind, id, cx),
         }
     }
 
@@ -195,6 +196,9 @@ impl Shell {
             let kind = match entry.goal {
                 Goal::Project(_) => "Project",
                 Goal::Container(_) => "Container",
+                Goal::Resource(ResourceKind::Volume, _) => "Volume",
+                Goal::Resource(ResourceKind::Image, _) => "Image",
+                Goal::Resource(ResourceKind::Network, _) => "Network",
             };
             line(&entry.name, Some(kind.into()), &tokens)
         });
@@ -202,7 +206,7 @@ impl Shell {
         let command = Command::new(state)
             .filterable(false)
             .bordered(false)
-            .placeholder("Search containers and projects")
+            .placeholder("Search containers, projects, volumes, images and networks")
             .items(items)
             .on_query(move |_, _, cx| {
                 if typed.update(cx, |_, cx| cx.notify()).is_err() {

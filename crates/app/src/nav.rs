@@ -3,17 +3,20 @@
 
 use std::collections::BTreeMap;
 
+use engine::{Owner, ResourceKind};
 use serde::{Deserialize, Serialize};
 
 /// Which containers a list shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Filter {
     #[default]
     All,
     Project(String),
-    /// Containers without a Compose project.
+    /// What has no Compose project.
     NoProject,
+    /// What several projects use. Never containers.
+    Shared,
 }
 
 impl Filter {
@@ -28,6 +31,25 @@ impl Filter {
             Self::All => true,
             Self::Project(name) => project == Some(name),
             Self::NoProject => project.is_none(),
+            Self::Shared => false,
+        }
+    }
+
+    #[must_use]
+    pub fn of(owner: &Owner) -> Self {
+        match owner {
+            Owner::Project(name) => Self::Project(name.clone()),
+            Owner::Shared => Self::Shared,
+            Owner::Nobody => Self::NoProject,
+        }
+    }
+
+    /// The same for containers, which are never shared.
+    #[must_use]
+    pub fn for_containers(&self) -> Self {
+        match self {
+            Self::Shared => Self::All,
+            other => other.clone(),
         }
     }
 }
@@ -41,7 +63,9 @@ pub struct Tab {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
+    /// Of containers.
     List(Filter),
+    Resources(ResourceKind, Filter),
     Container(Tab),
     /// The page about the profile itself.
     Colima,
@@ -61,6 +85,8 @@ pub struct Open {
     /// The ID of the open tab. `None` is the list.
     pub active: Option<String>,
     pub filter: Filter,
+    /// Another list than that of the containers. The open tab waits behind it.
+    pub section: Option<ResourceKind>,
     /// The page about the profile is open, over the list.
     pub colima: bool,
 }
@@ -105,6 +131,7 @@ impl Nav {
             tabs: vec![],
             active: None,
             filter: Filter::All,
+            section: None,
             colima: false,
         };
         self.open.get(&self.profile).unwrap_or(&NOTHING)
@@ -115,6 +142,7 @@ impl Nav {
         let open = self.open();
         open.tabs
             .iter()
+            .filter(|_| open.section.is_none())
             .find(|tab| Some(&tab.id) == open.active.as_ref())
     }
 
@@ -132,10 +160,11 @@ impl Nav {
 
     #[must_use]
     pub fn here(&self) -> Stop {
-        let place = match self.active_tab() {
+        let place = match (self.open().section, self.active_tab()) {
             _ if self.is_at_colima() => Place::Colima,
-            Some(tab) => Place::Container(tab.clone()),
-            None => Place::List(self.open().filter.clone()),
+            (Some(kind), _) => Place::Resources(kind, self.open().filter.clone()),
+            (None, Some(tab)) => Place::Container(tab.clone()),
+            (None, None) => Place::List(self.open().filter.clone()),
         };
         Stop {
             profile: self.profile.clone(),
@@ -185,10 +214,15 @@ impl Nav {
         self.enter(&stop.profile);
         let open = self.open.entry(stop.profile).or_default();
         open.colima = stop.place == Place::Colima;
+        open.section = None;
         match stop.place {
             Place::Colima => open.active = None,
             Place::List(filter) => {
                 open.active = None;
+                open.filter = filter;
+            }
+            Place::Resources(kind, filter) => {
+                open.section = Some(kind);
                 open.filter = filter;
             }
             Place::Container(tab) => {
@@ -291,6 +325,10 @@ impl Nav {
 
     /// Goes to a tab by its place in the bar. 0 is the list.
     pub fn go_to_index(&mut self, index: usize) {
+        if self.open().section.is_some() {
+            // Its bar has only the list.
+            return;
+        }
         let place = match index.checked_sub(1) {
             None => Some(Place::List(self.open().filter.clone())),
             Some(index) => self.open().tabs.get(index).cloned().map(Place::Container),
@@ -357,6 +395,20 @@ mod tests {
         assert_eq!(nav.open().active, None);
         assert_eq!(nav.open().filter, Filter::Project("shop".into()));
         assert_eq!(nav.open().tabs.len(), 1);
+    }
+
+    #[test]
+    fn another_section_keeps_the_open_tab() {
+        let volumes = || Place::Resources(ResourceKind::Volume, Filter::Shared);
+        let mut nav = nav();
+        nav.go(tab("a"));
+        nav.go(volumes());
+        assert_eq!((nav.here().place, nav.active_tab()), (volumes(), None));
+        nav.cycle(1);
+        assert_eq!(nav.here().place, volumes(), "its bar has only the list");
+        assert_eq!(nav.open().active.as_deref(), Some("a"));
+        nav.back(ANY);
+        assert_eq!(nav.active_tab().unwrap().id, "a");
     }
 
     #[test]

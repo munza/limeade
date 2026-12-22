@@ -8,6 +8,7 @@ mod containers;
 mod content;
 mod details;
 mod dialog;
+mod discarding;
 mod keyboard;
 mod logs;
 mod menu;
@@ -15,6 +16,7 @@ mod new_profile;
 mod overlay;
 mod panes;
 mod preferences;
+mod resources;
 mod setup;
 mod sidebar;
 mod tabs;
@@ -29,7 +31,8 @@ use std::{
 };
 
 use engine::{
-    Container, ContainerStatus, EngineError, ProfileOverview, ProfileState, Project, Snapshot,
+    Container, ContainerStatus, EngineError, ProfileOverview, ProfileState, Project, ResourceKind,
+    Snapshot,
 };
 use gpui_kit::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
@@ -46,6 +49,7 @@ use logs::LogPane;
 use overlay::Overlay;
 use panes::Panes;
 use preferences::Preferences;
+use resources::Resources;
 use setup::Setup;
 use usage::Usage;
 use work::Work;
@@ -53,9 +57,10 @@ use work::Work;
 use crate::{
     actions::{
         Activate, CloseTab, CopyId, CopyLines, Dismiss, FilterLogs, FollowLogs, GoBack, GoForward,
-        GoToContainers, GoToTab, MoveDown, MoveLeft, MoveRight, MoveUp, NextButton, NextTab,
-        OpenLogs, OpenPort, PreviousButton, PreviousTab, Remove, Restart, Search, ShowActions,
-        ShowPanes, ShowSettings, ShowShortcuts, StartOrStop, ToggleSidebar,
+        GoToContainers, GoToImages, GoToNetworks, GoToTab, GoToVolumes, MoveDown, MoveLeft,
+        MoveRight, MoveUp, NextButton, NextTab, OpenLogs, OpenPort, PreviousButton, PreviousTab,
+        Remove, Restart, Search, ShowActions, ShowPanes, ShowSettings, ShowShortcuts, StartOrStop,
+        Tick, ToggleSidebar,
     },
     layout,
     list::{self, Item},
@@ -82,8 +87,8 @@ pub struct Shell {
     /// Something the user should know once, such as a config that could not be read.
     notice: Option<String>,
     items: Vec<Item>,
-    /// The filter that `items` was made with.
-    listed: Filter,
+    /// The section and the filter that `items` was made with.
+    listed: (Option<ResourceKind>, Filter),
     home: PathBuf,
     list: ListState,
     names: BTreeMap<String, String>,
@@ -111,6 +116,7 @@ pub struct Shell {
     logs: BTreeMap<String, LogPane>,
     panes: BTreeMap<String, Panes>,
     usage: Usage,
+    resources: Resources,
     cursor: Cursor,
     /// The place of the keys has to come into view with the next frame.
     reveal: Cell<bool>,
@@ -202,7 +208,7 @@ impl Shell {
             saved_path,
             notice,
             items: vec![],
-            listed: Filter::All,
+            listed: (None, Filter::All),
             home: std::env::home_dir().unwrap_or_default(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             names: BTreeMap::new(),
@@ -224,6 +230,7 @@ impl Shell {
             logs: BTreeMap::new(),
             panes: BTreeMap::new(),
             usage: Usage::new(window.is_visible(), cx.background_executor().clone()),
+            resources: Resources::default(),
             cursor: Cursor::default(),
             reveal: Cell::new(false),
             sidebar_scroll: ScrollHandle::new(),
@@ -274,7 +281,17 @@ impl Shell {
     fn show(&mut self, snapshot: Snapshot, cx: &mut Context<'_, Self>) {
         let was_connected = self.is_connected();
         let changed = self.snapshot.state != snapshot.state;
+        let users = |snapshot: &Snapshot| -> Vec<_> {
+            let containers = snapshot.containers.iter();
+            containers.map(|c| (c.id.clone(), c.is_up())).collect()
+        };
+        let resources_changed = self.snapshot.resource_changes != snapshot.resource_changes
+            || users(&self.snapshot) != users(&snapshot);
         self.snapshot = snapshot;
+        if !was_connected || resources_changed || self.resources_of(ResourceKind::Volume).is_none()
+        {
+            self.read_resources(cx);
+        }
         self.settle_work(changed);
         if changed && self.nav.is_at_colima() {
             self.read_colima(cx);
@@ -318,7 +335,9 @@ impl Shell {
     /// Brings what is derived from the snapshot and the place up to date.
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
         self.sync_colima(cx);
-        if self.nav.is_at_colima() {
+        self.count_sizes(cx);
+        let section = self.section();
+        if self.nav.is_at_colima() || section.is_some() {
             // Its shortcuts must not reach what cannot be seen.
             self.selected = None;
         }
@@ -334,16 +353,21 @@ impl Shell {
         {
             self.selected = None;
         }
-        let items = list::items(
-            &self.order.arrange(&self.projects),
-            &self.snapshot.containers,
-            &filter,
-            &self.list_folds,
-        );
-        if self.listed != filter {
+        let items = match section {
+            Some(kind) => self.section_items(kind, &filter),
+            None => list::items(
+                &self.order.arrange(&self.projects),
+                &self.snapshot.containers,
+                &filter,
+                &self.list_folds,
+            ),
+        };
+        let listed = (section, filter);
+        if self.listed != listed {
             self.list.reset(items.len());
             self.cursor.leave_list();
-            self.listed = filter;
+            self.resources.leave_list();
+            self.listed = listed;
         } else if let Some((old, new)) = list::change(&self.items, &items) {
             self.list.splice(old, new);
         }
@@ -406,11 +430,20 @@ impl Shell {
             .iter()
             .map(|project| project.name.clone())
             .collect();
+        let owners: BTreeSet<Filter> = resources::KINDS
+            .into_iter()
+            .flat_map(|kind| self.resources_of(kind).unwrap_or_default())
+            .map(|one| Filter::of(&one.owner))
+            .collect();
         move |stop| {
             // Another profile is read only after going there.
             stop.profile != profile
                 || match &stop.place {
-                    Place::List(Filter::All) | Place::Colima => true,
+                    Place::List(Filter::All) | Place::Resources(_, Filter::All) | Place::Colima => {
+                        true
+                    }
+                    Place::List(Filter::Shared) => false,
+                    Place::Resources(_, filter) => owners.contains(filter),
                     Place::List(Filter::Project(name)) => projects.contains(&Some(name.clone())),
                     Place::List(Filter::NoProject) => projects.contains(&None),
                     Place::Container(tab) => ids.contains(&tab.id),
@@ -475,8 +508,13 @@ impl Shell {
             .unwrap_or_default()
     }
 
-    /// Whether the list or a container can be seen, and not a page about the profile.
+    /// Whether the containers or one of them can be seen.
     fn shows_containers(&self) -> bool {
+        self.shows_list() && self.section().is_none()
+    }
+
+    /// Whether any list or a container can be seen, and not a page about the profile.
+    fn shows_list(&self) -> bool {
         !self.nav.is_at_colima() && self.work_in_view().is_none()
     }
 
@@ -624,7 +662,26 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.toggle_shortcuts(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &GoToContainers, _, cx| this.go_to_section(cx)))
+            .on_action(cx.listener(|this, _: &GoToContainers, _, cx| {
+                this.go_to_section(None, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToVolumes, _, cx| {
+                this.go_to_section(Some(ResourceKind::Volume), cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToImages, _, cx| {
+                this.go_to_section(Some(ResourceKind::Image), cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoToNetworks, _, cx| {
+                this.go_to_section(Some(ResourceKind::Network), cx);
+            }))
+            .on_action(cx.listener(|this, action: &Tick, window, cx| {
+                if this.current_resource().is_some() {
+                    this.press(action, window, cx);
+                } else {
+                    // It is a letter for a text field.
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &MoveLeft, _, cx| this.sideways(false, cx)))

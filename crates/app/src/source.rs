@@ -1,12 +1,12 @@
 //! Where the window gets its data and sends its commands. The engine runs on Tokio threads; GPUI
 //! only reads channels.
 
-use std::{cell::RefCell, fmt, future::Future, io, path::PathBuf, pin::Pin};
+use std::{cell::RefCell, collections::BTreeMap, fmt, future::Future, io, path::PathBuf, pin::Pin};
 
 use engine::{
     Action, Client, Confirmed, ContainerDetails, Engine, EngineError, InstallProgress, LogUpdate,
     NewProfile, Outcome, Plan, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview,
-    ProfilePlan, Progress, Reading, Sizes, Snapshot, Target, Tools, Watch,
+    ProfilePlan, Progress, Reading, Resource, ResourceKind, Sizes, Snapshot, Target, Tools, Watch,
 };
 use futures_util::StreamExt;
 use tokio::{
@@ -30,6 +30,18 @@ pub trait Backend {
     fn stats(&self, ids: Vec<String>) -> mpsc::Receiver<Reading>;
     fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan>;
     fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed>;
+    fn resources(&self, kind: ResourceKind) -> Answer<Vec<Resource>>;
+    /// By the name of the volume. Can take many seconds.
+    fn volume_sizes(&self) -> Answer<BTreeMap<String, u64>>;
+    fn plan_resources(&self, kind: ResourceKind, ids: Vec<String>) -> Answer<Plan>;
+    /// `typed` is what the user wrote, when the plan asks for a name.
+    fn remove_resources(
+        &self,
+        kind: ResourceKind,
+        ids: Vec<String>,
+        token: String,
+        typed: Option<String>,
+    ) -> Answer<Confirmed>;
     /// Follows another profile from now on, and lets go of the last one.
     fn switch(&self, profile: &str) -> watch::Receiver<Snapshot>;
     fn profiles(&self) -> Answer<Vec<ProfileOverview>>;
@@ -184,6 +196,38 @@ impl Backend for Live {
 
     fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed> {
         self.ask(async move |client: Client| client.remove(&ids, &token).await)
+    }
+
+    fn resources(&self, kind: ResourceKind) -> Answer<Vec<Resource>> {
+        let engine = self.engine.clone();
+        self.ask(async move |client: Client| engine.resources(&client, kind).await)
+    }
+
+    fn volume_sizes(&self) -> Answer<BTreeMap<String, u64>> {
+        let engine = self.engine.clone();
+        self.ask(async move |client: Client| engine.volume_sizes(&client).await)
+    }
+
+    fn plan_resources(&self, kind: ResourceKind, ids: Vec<String>) -> Answer<Plan> {
+        let engine = self.engine.clone();
+        self.ask(async move |client: Client| {
+            engine.plan_resource_removal(&client, kind, &ids).await
+        })
+    }
+
+    fn remove_resources(
+        &self,
+        kind: ResourceKind,
+        ids: Vec<String>,
+        token: String,
+        typed: Option<String>,
+    ) -> Answer<Confirmed> {
+        let engine = self.engine.clone();
+        self.ask(async move |client: Client| {
+            engine
+                .remove_resources(&client, kind, &ids, &token, typed.as_deref())
+                .await
+        })
     }
 
     fn switch(&self, profile: &str) -> watch::Receiver<Snapshot> {

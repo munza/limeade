@@ -31,7 +31,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 29] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 34] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -189,6 +189,41 @@ fn main() {
                 "work:",
                 "fail:",
             ],
+        ),
+        (
+            "volumes",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["Volumes", "Select shop-venv", "Select fix_101-venv"],
+        ),
+        (
+            "volumes-project",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["Volumes", "shop", "shop_pgdata", "Select shop-venv"],
+        ),
+        (
+            "images-narrow",
+            WindowAppearance::Light,
+            700.,
+            false,
+            &["Images"],
+        ),
+        (
+            "remove-volume",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["Volumes", "Remove old_postgres"],
+        ),
+        (
+            "users",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["Volumes", "packages is used by 2 containers"],
         ),
         ("setup", WindowAppearance::Dark, 1200., false, &[]),
         (

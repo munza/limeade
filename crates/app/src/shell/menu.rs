@@ -103,6 +103,7 @@ impl Shell {
         self.loaded = None;
         self.notice = None;
         self.logs.clear();
+        self.resources = super::Resources::default();
         self.colima = None;
         self.order = crate::tree::Order::default();
         self.cursor.leave_list();

@@ -41,7 +41,7 @@ impl Shell {
             .gap(px(8.))
             .px(px(8.))
             .children(self.render_notice(cx))
-            .children(self.render_lost(cx).filter(|_| self.shows_containers()))
+            .children(self.render_lost(cx).filter(|_| self.shows_list()))
             .child(body)
     }
 
@@ -149,6 +149,10 @@ impl Shell {
 
     fn render_empty(&self, cx: &mut Context<'_, Self>) -> AnyElement {
         let tokens = Tokens::of(cx);
+        if let Some(kind) = self.section() {
+            let (title, text) = self.why_no_resources(kind);
+            return message(title, text, vec![], &tokens);
+        }
         if self.nav.open().filter != Filter::All {
             return message(
                 "No containers in this project".into(),

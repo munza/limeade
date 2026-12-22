@@ -182,7 +182,18 @@ impl Engine {
     /// Sums the containers up by Compose project, nested as the config says.
     #[must_use]
     pub fn projects(&self, containers: &[Container]) -> Vec<Project> {
-        self.grouping.projects(containers)
+        self.grouping.projects(containers, [])
+    }
+
+    /// With projects that have no container, such as those that only left a volume behind. `None`
+    /// stands for what has no project.
+    #[must_use]
+    pub fn projects_with<'a>(
+        &self,
+        containers: &[Container],
+        names: impl IntoIterator<Item = Option<&'a str>>,
+    ) -> Vec<Project> {
+        self.grouping.projects(containers, names)
     }
 
     /// The Docker context that Colima makes for a profile, for commands the user can copy.

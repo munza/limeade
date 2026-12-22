@@ -22,7 +22,7 @@ This feature builds the program, the output contract and the commands that only 
 | `stats [containers]`            | One reading of each running container; `--follow` for a stream | 06       |
 | `tools`, `tools install`        | Each tool with its version. Install asks first, or takes `--yes` | 08    |
 | `profile start`, `stop`, ...    | Result, with the steps on stderr. `set` keeps sizes for later | 07       |
-| `volumes`, `images`, `networks` | Items with status and what uses them                          | 10       |
+| `volumes`, `images`, `networks` | Items with status and what uses them; `rm` for each. `--removable`, `--project P`, and `volumes --sizes` | 10 |
 | `disk`                          | Disk use by kind                                              | 11       |
 | `up`, `down`, `forget`          | Result, with Compose's output on stderr                       | 12       |
 

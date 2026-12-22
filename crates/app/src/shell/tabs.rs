@@ -4,7 +4,11 @@ use gpui_kit::{
     base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
 };
 
-use super::{Shell, sidebar::move_window};
+use super::{
+    Shell,
+    resources::{section_icon, section_name},
+    sidebar::move_window,
+};
 use crate::{
     actions::{GoBack, GoForward, ToggleSidebar, labelled},
     layout,
@@ -35,7 +39,7 @@ impl Render for DraggedTab {
 impl Shell {
     pub(super) fn close_colima(&mut self, cx: &mut Context<'_, Self>) {
         let filter = self.nav.open().filter.clone();
-        self.go(Place::List(filter), cx);
+        self.go(self.list_place(filter), cx);
     }
 
     pub(super) fn render_tabs(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
@@ -44,7 +48,9 @@ impl Shell {
         let can_forward = self.nav.can_go_forward(self.exists());
         let open = self.nav.open();
         let colima_on = self.nav.is_at_colima();
-        let list_on = open.active.is_none() && !colima_on;
+        let section = self.section();
+        let list_on = (open.active.is_none() || section.is_some()) && !colima_on;
+        let name = section_name(section);
         let current = self
             .nav
             .active_tab()
@@ -52,16 +58,18 @@ impl Shell {
             .cloned();
 
         let mut tabs = vec![
-            Self::render_tab(0, None, list_on, cx)
-                .child(icon(IconName::LayoutDashboard))
-                .child("Containers")
+            Self::render_tab(0, name, list_on, cx)
+                .child(section_icon(section))
+                .child(name)
                 .on_click(cx.listener(|this, _, _, cx| {
                     let filter = this.nav.open().filter.clone();
-                    this.go(Place::List(filter), cx);
+                    this.go(this.list_place(filter), cx);
                 }))
                 .into_any_element(),
         ];
-        for (index, tab) in open.tabs.iter().enumerate() {
+        // Each section has a bar of its own, and only containers open in tabs.
+        let shown = open.tabs.iter().filter(|_| section.is_none());
+        for (index, tab) in shown.enumerate() {
             tabs.push(self.render_container_tab(index, tab, cx).into_any_element());
         }
         if colima_on {
@@ -73,7 +81,7 @@ impl Shell {
                     this.close_colima(cx);
                 }));
             tabs.push(
-                Self::render_tab(open.tabs.len() + 1, Some(&name), true, cx)
+                Self::render_tab(open.tabs.len() + 1, &name, true, cx)
                     .child(icon(assets::IconName::Mountain))
                     .child(name)
                     .child(close)
@@ -151,18 +159,13 @@ impl Shell {
             }))
     }
 
-    fn render_tab(
-        index: usize,
-        name: Option<&str>,
-        on: bool,
-        cx: &mut Context<'_, Self>,
-    ) -> Control {
+    fn render_tab(index: usize, name: &str, on: bool, cx: &mut Context<'_, Self>) -> Control {
         let tokens = Tokens::of(cx);
         div()
             .id(("tab", index))
             .test_support()
             .role(Role::Tab)
-            .aria_label(SharedString::from(name.unwrap_or("Containers").to_owned()))
+            .aria_label(SharedString::from(name.to_owned()))
             .aria_selected(on)
             .group("tab")
             .relative()
@@ -226,7 +229,7 @@ impl Shell {
             }))
         };
         let place = Place::Container(tab.clone());
-        Self::render_tab(index + 1, Some(&tab.name), on, cx)
+        Self::render_tab(index + 1, &tab.name, on, cx)
             .children(mark)
             .child(
                 div()

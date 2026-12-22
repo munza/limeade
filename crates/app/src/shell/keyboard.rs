@@ -1,14 +1,14 @@
 //! Moving through the window with the keys. The window keeps the focus itself and remembers a
 //! place by what is there, so a new list does not lose it.
 
+use engine::{Container, Owner, ResourceKind};
 use gpui_kit::{Context, Window};
 
-use super::{Shell, panes::Pane};
+use super::{Shell, panes::Pane, resources::KINDS};
 use crate::{
     layout,
     list::Item,
     nav::{Filter, Place},
-    tree,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,14 +22,19 @@ pub(super) enum Area {
 /// Something the keys can stop at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Spot {
-    Section,
+    Section(Option<ResourceKind>),
     Projects(Filter),
     Header(Option<String>),
     Container(String),
+    /// The line above a project's volumes, images or networks.
+    Group(Owner),
+    Resource(String),
     OpenTab,
     ForceStop,
     Port(u16),
     ToProject,
+    /// From a container to what it uses.
+    Uses(ResourceKind, String),
     Variable(String),
 }
 
@@ -73,7 +78,7 @@ impl Shell {
     /// Where the keys act. The log has no spots: there they scroll.
     pub(super) fn focused(&self) -> Option<&Spot> {
         let in_log = self.nav.active_tab().is_some() && self.cursor.area == Area::List;
-        let hidden = self.cursor.area != Area::Sidebar && !self.shows_containers();
+        let hidden = self.cursor.area != Area::Sidebar && !self.shows_list();
         self.cursor.focused().filter(|_| !in_log && !hidden)
     }
 
@@ -90,13 +95,13 @@ impl Shell {
         match area {
             Area::Sidebar if self.saved.sidebar_hidden => vec![],
             Area::Sidebar => {
-                let rows = tree::rows(&self.projects, &self.order, &self.folds_here());
-                let rows = rows.iter().map(|row| Filter::project(row.name.as_deref()));
+                let rows = self.sidebar_rows().into_iter().map(|(filter, _)| filter);
                 let rows = std::iter::once(Filter::All).chain(rows).map(Spot::Projects);
                 let rows = rows.filter(|_| self.is_readable());
-                std::iter::once(Spot::Section).chain(rows).collect()
+                let sections = std::iter::once(None).chain(KINDS.map(Some));
+                sections.map(Spot::Section).chain(rows).collect()
             }
-            Area::List | Area::Details if !self.shows_containers() => vec![],
+            Area::List | Area::Details if !self.shows_list() => vec![],
             Area::List if self.nav.active_tab().is_some() || !self.is_readable() => vec![],
             Area::List => self.items.iter().filter_map(spot_of).collect(),
             Area::Details => match self.nav.active_tab() {
@@ -120,8 +125,15 @@ impl Shell {
         if self.can_force_stop(container) {
             spots.push(Spot::ForceStop);
         }
+        let uses = |kind| {
+            let used = used_by(container, kind).into_iter();
+            used.map(move |key| Spot::Uses(kind, key))
+        };
+        spots.extend(uses(ResourceKind::Image));
         spots.extend(ports.into_iter().map(Spot::Port));
         spots.extend(container.project.is_some().then_some(Spot::ToProject));
+        spots.extend(uses(ResourceKind::Volume));
+        spots.extend(uses(ResourceKind::Network));
         spots.extend(
             self.variables(&container.id)
                 .into_iter()
@@ -195,6 +207,9 @@ impl Shell {
                 self.list.scroll_to_reveal_item(line);
             }
         }
+        if let Spot::Resource(id) = &spot {
+            self.choose(id, cx);
+        }
         // Open details follow the list.
         if let Spot::Container(id) = &spot
             && self
@@ -222,6 +237,9 @@ impl Shell {
             // The first time, at what is selected there.
             let selected = match area {
                 Area::Sidebar => self.selected_project().map(Spot::Projects),
+                Area::List if self.section().is_some() => self
+                    .current_resource()
+                    .map(|chosen| Spot::Resource(chosen.id.clone())),
                 Area::List => self
                     .selected
                     .as_ref()
@@ -241,14 +259,19 @@ impl Shell {
     pub(super) fn sideways(&mut self, right: bool, cx: &mut Context<'_, Self>) {
         match self.focused().cloned() {
             Some(Spot::Projects(Filter::Project(name))) => {
-                let rows = tree::rows(&self.projects, &self.order, &self.folds_here());
-                let row = rows.iter().find(|row| row.name.as_ref() == Some(&name));
-                if row.and_then(|row| row.folded) == Some(right) {
+                let rows = self.sidebar_rows();
+                let row = rows
+                    .iter()
+                    .find(|(_, row)| row.name.as_ref() == Some(&name));
+                if row.and_then(|(_, row)| row.folded) == Some(right) {
                     return self.toggle_fold(&name, cx);
                 }
             }
             Some(Spot::Header(name)) if self.list_folds.contains(&name) == right => {
                 return self.toggle_list_fold(&name, cx);
+            }
+            Some(Spot::Group(owner)) if self.is_group_folded(&owner) == right => {
+                return self.toggle_group(&owner, cx);
             }
             _ => {}
         }
@@ -269,8 +292,15 @@ impl Shell {
             return;
         };
         match spot {
-            Spot::Section => self.go_to_section(cx),
-            Spot::Projects(filter) => self.go(Place::List(filter), cx),
+            Spot::Section(section) => self.go_to_section(section, cx),
+            Spot::Projects(filter) => self.go(self.list_place(filter), cx),
+            Spot::Group(owner) => self.toggle_group(&owner, cx),
+            Spot::Resource(id) => {
+                if let Some(kind) = self.section() {
+                    self.show_users(kind, &id, window, cx);
+                }
+            }
+            Spot::Uses(kind, key) => self.show_resource(kind, &key, cx),
             Spot::Header(name) => self.toggle_list_fold(&name, cx),
             Spot::Container(id) => {
                 let Some(container) = self.container(&id).cloned() else {
@@ -311,5 +341,20 @@ fn spot_of(item: &Item) -> Option<Spot> {
         Item::Titles => None,
         Item::Header { project, .. } => Some(Spot::Header(project.clone())),
         Item::Container { id, .. } => Some(Spot::Container(id.clone())),
+        Item::GroupTitles(_) => None,
+        Item::Group { owner, .. } => Some(Spot::Group(owner.clone())),
+        Item::Resource { id, .. } => Some(Spot::Resource(id.clone())),
+    }
+}
+
+/// What a container uses, as links name it: an image by its ID, the others by name.
+pub(super) fn used_by(container: &Container, kind: ResourceKind) -> Vec<String> {
+    match kind {
+        ResourceKind::Image => vec![container.image_id.clone()],
+        ResourceKind::Volume => {
+            let mounts = container.mounts.iter();
+            mounts.filter_map(|mount| mount.name.clone()).collect()
+        }
+        ResourceKind::Network => container.networks.clone(),
     }
 }

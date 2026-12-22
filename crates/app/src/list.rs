@@ -5,7 +5,7 @@ use std::{
     ops::Range,
 };
 
-use engine::{Container, Project};
+use engine::{Container, Owner, Project, Resource};
 
 use crate::nav::Filter;
 
@@ -20,6 +20,16 @@ pub enum Item {
     Container {
         id: String,
         /// The last line of its panel.
+        last: bool,
+    },
+    /// The column titles of volumes, images or networks.
+    GroupTitles(Owner),
+    Group {
+        owner: Owner,
+        open: bool,
+    },
+    Resource {
+        id: String,
         last: bool,
     },
 }
@@ -58,6 +68,42 @@ pub fn items(
                 *last = true;
             }
         }
+    }
+    items
+}
+
+/// The same for volumes, images or networks. `owners` in the order to show them.
+#[must_use]
+pub fn resource_items(
+    owners: &[Owner],
+    resources: &[Resource],
+    filter: &Filter,
+    is_folded: impl Fn(&Owner) -> bool,
+) -> Vec<Item> {
+    let mut items = Vec::new();
+    for owner in owners {
+        let all = *filter == Filter::All;
+        if !all && *filter != Filter::of(owner) {
+            continue;
+        }
+        let owner = owner.clone();
+        let open = !all || !is_folded(&owner);
+        let inside = resources.iter().filter(|one| one.owner == owner && open);
+        let mut inside: Vec<_> = inside
+            .map(|one| Item::Resource {
+                id: one.id.clone(),
+                last: false,
+            })
+            .collect();
+        if let Some(Item::Resource { last, .. }) = inside.last_mut() {
+            *last = true;
+        }
+        items.push(if all {
+            Item::Group { owner, open }
+        } else {
+            Item::GroupTitles(owner)
+        });
+        items.extend(inside);
     }
     items
 }

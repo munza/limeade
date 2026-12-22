@@ -15,7 +15,8 @@ mod window {
     };
     use engine::{
         Container, ContainerState, Ended, EngineError, ErrorCode, InstallProgress, InstallStep,
-        LogUpdate, Outcome, ProfileState, Progress, Sizes, Snapshot, Step, Tool,
+        LogUpdate, Outcome, ProfileState, Progress, ResourceKind, ResourceStatus, Sizes, Snapshot,
+        Step, Tool,
     };
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, point, px, size,
@@ -24,7 +25,8 @@ mod window {
     use tokio::sync::watch;
 
     use crate::common::{
-        Fake, container, containers, error, lines, open, reading, snapshot, tools,
+        Fake, UNNAMED, container, containers, error, lines, open, reading, resource, snapshot,
+        tools,
     };
 
     struct Opened<'a> {
@@ -1039,10 +1041,11 @@ mod window {
             app.press(key);
         }
         assert!(app.shows("Details of shop-server-1"));
-        // Open logs, the port, the project and then the variables.
-        for key in ["down", "down", "down", "enter"] {
-            app.press(key);
+        // Open logs, the image, the port, the project, the volume, the network, then the variables.
+        for _ in 0..6 {
+            app.press("down");
         }
+        app.press("enter");
         assert!(app.shows("Hide PASSWORD"));
     }
 
@@ -1287,6 +1290,215 @@ mod window {
         app.click("Close Stats");
         app.wait(1);
         assert!(app.read().is_empty());
+    }
+
+    fn volumes(filter: Filter) -> Place {
+        Place::Resources(ResourceKind::Volume, filter)
+    }
+
+    #[gpui_kit::test]
+    fn each_section_groups_by_project(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        app.press("cmd-2");
+        assert_eq!(app.here(), volumes(Filter::All));
+        for group in [
+            "shop volumes",
+            "fix_101 volumes",
+            "Shared volumes",
+            "No project volumes",
+        ] {
+            assert!(app.shows(group), "{group}");
+        }
+        assert!(
+            !app.shows("blog volumes") && !app.shows("blog"),
+            "it has none"
+        );
+        app.click("shop volumes");
+        assert!(!app.shows("shop_pgdata"), "folded");
+        app.click("shop");
+        assert_eq!(app.here(), volumes(Filter::Project("shop".into())));
+        assert!(app.shows("shop_pgdata") && !app.shows("fix_101-venv"));
+        // The other sections keep the project, and the containers their tab.
+        app.click("1 network");
+        let networks = |project: &str| {
+            Place::Resources(ResourceKind::Network, Filter::Project(project.into()))
+        };
+        assert_eq!(app.here(), networks("shop"));
+        // Its containers are gone, and its network is not.
+        app.click("left");
+        assert_eq!(app.here(), networks("left"));
+        app.press("cmd-1");
+        assert!(matches!(app.here(), Place::Container(_)));
+        app.press("cmd-[");
+        app.press("cmd-[");
+        assert_eq!(app.here(), networks("shop"));
+        app.press("cmd-2");
+        app.press("cmd-2");
+        assert_eq!(app.here(), volumes(Filter::All), "a second time shows all");
+    }
+
+    #[gpui_kit::test]
+    fn only_what_can_be_made_again_goes_in_bulk(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Volumes");
+        for name in ["old_postgres", "shop_pgdata", "packages", &UNNAMED[..12]] {
+            assert!(app.shows(name), "{name}");
+            assert!(!app.shows(&format!("Select {name}")), "{name}");
+        }
+        assert!(!app.shows("Remove shop_pgdata"), "in use");
+        for name in ["shop-venv", "shop_node_modules", "fix_101-venv"] {
+            app.click(&format!("Select {name}"));
+        }
+        app.click("Select shop_node_modules");
+        app.click("Select shop_node_modules");
+        assert!(app.shows("Remove 1 in fix_101"));
+        app.click("Remove 2 in shop");
+        app.press("enter");
+        assert!(asked(&app).is_empty(), "Cancel has the focus");
+        app.click("Remove 2 in shop");
+        app.click("Remove");
+        assert_eq!(asked(&app), ["discard shop-venv shop_node_modules None"]);
+        assert!(!app.shows("shop-venv") && !app.shows("Remove 2 in shop"));
+        assert!(app.shows("Remove 1 in fix_101"), "only that project's");
+        app.click("Clear the selection in fix_101");
+        assert!(!app.shows("Remove 1 in fix_101"));
+    }
+
+    #[gpui_kit::test]
+    fn a_volume_with_data_needs_its_name(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Volumes");
+        app.click("Remove old_postgres");
+        app.click("Remove");
+        app.click("Type old_postgres to confirm");
+        app.write("old_postgre");
+        app.click("Remove");
+        assert!(asked(&app).is_empty());
+        app.click("Type old_postgres to confirm");
+        app.press("end");
+        app.write("s");
+        app.click("Remove");
+        assert_eq!(asked(&app), ["discard old_postgres Some(\"old_postgres\")"]);
+        assert!(!app.shows("old_postgres"));
+    }
+
+    #[gpui_kit::test]
+    fn a_changed_plan_is_shown_again(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Images");
+        app.click("Remove tools:1");
+        app.fake.token.replace("new".into());
+        app.click("Remove");
+        assert!(app.shows("Remove tools:1?"), "it asks again");
+        app.press("enter");
+        assert!(!app.shows("Remove tools:1?"));
+        assert_eq!(asked(&app).len(), 1, "the focus was on Cancel");
+        assert!(app.shows("tools:1"));
+    }
+
+    #[gpui_kit::test]
+    fn links_lead_from_containers_and_back(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-server-1");
+        app.click("server:dev");
+        let images = Place::Resources(ResourceKind::Image, Filter::Shared);
+        assert_eq!(app.here(), images);
+        app.click("server:dev is used by 2 containers");
+        assert!(app.shows("Used by 2 containers"));
+        app.click("fix_101 / server");
+        assert_eq!(app.here(), project("shop-wt-fix_101_0123abcd"));
+        assert!(app.shows("Details of shop-wt-fix_101_0123abcd-server-1"));
+
+        app.press("cmd-1");
+        app.click("shop-server-1");
+        app.click("shop_default");
+        app.click("shop_default is used by shop / server");
+        assert_eq!(app.here(), project("shop"));
+        assert!(app.shows("Details of shop-server-1"));
+        // Search finds them too.
+        app.press("cmd-p");
+        app.write("tools:latest");
+        app.press("enter");
+        let images = Place::Resources(ResourceKind::Image, Filter::NoProject);
+        assert_eq!(app.here(), images);
+        assert!(asked(&app).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn the_keys_select_and_remove(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.press("cmd-2");
+        // The header of shop, and its first volume.
+        app.press("down");
+        app.press("down");
+        app.press("space");
+        assert!(!app.shows("Remove 1 in shop"), "it may hold data");
+        app.press("down");
+        app.press("space");
+        assert!(app.shows("Remove 1 in shop"));
+        app.press("cmd-backspace");
+        assert!(app.shows("Remove shop-venv?"));
+        app.press("escape");
+        app.press("space");
+        assert!(!app.shows("Remove 1 in shop"));
+        app.press("cmd-k");
+        app.write("Select all 2");
+        app.press("enter");
+        assert!(app.shows("Remove 2 in shop"));
+        assert!(asked(&app).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_change_in_docker_is_read(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Volumes");
+        app.click("Select shop-venv");
+        let listed = app.fake.listed.get();
+        // The same again is no reason to read.
+        app.send.send(snapshot(containers())).unwrap();
+        app.cx.run_until_parked();
+        assert_eq!(app.fake.listed.get(), listed);
+
+        let used = resource(
+            ResourceKind::Volume,
+            "shop-venv",
+            "shop",
+            ResourceStatus::InUse,
+            &["shop-db-1"],
+        );
+        app.fake
+            .resources
+            .borrow_mut()
+            .insert(ResourceKind::Volume, vec![used]);
+        let new = Snapshot {
+            resource_changes: 1,
+            ..snapshot(containers())
+        };
+        app.send.send(new).unwrap();
+        app.cx.run_until_parked();
+        assert_eq!(app.fake.listed.get(), listed + 1);
+        assert!(!app.shows("Remove 1 in shop"), "it is in use now");
+        assert!(!app.shows("old_postgres"));
+
+        // Of another profile nothing is known yet.
+        app.fake.resources.borrow_mut().clear();
+        app.click("Colima default, Running");
+        app.click("sandbox, Stopped");
+        assert!(!app.shows("shop-venv"));
+    }
+
+    #[gpui_kit::test]
+    fn space_is_a_letter_in_a_text_field(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        app.shows("Logs");
+        app.write_log(lines(&["one two", "onetwo", "three"]));
+        app.press("cmd-f");
+        app.write("one");
+        app.press("space");
+        app.write("two");
+        assert!(app.shows("1 of 3"));
     }
 
     /// 10,000 lines a second for a minute, as batches of 50 ms.

@@ -76,8 +76,17 @@ impl Grouping {
     }
 
     /// Sorted by name, with the containers that have no project last.
-    pub(crate) fn projects(&self, containers: &[Container]) -> Vec<Project> {
+    pub(crate) fn projects<'a>(
+        &self,
+        containers: &[Container],
+        more: impl IntoIterator<Item = Option<&'a str>>,
+    ) -> Vec<Project> {
         let mut found: BTreeMap<(bool, Option<String>), Project> = BTreeMap::new();
+        for name in more {
+            found
+                .entry((name.is_none(), name.map(str::to_owned)))
+                .or_insert_with(|| Project::empty(name));
+        }
         for container in containers {
             let name = container.project.as_deref();
             let project = found
@@ -137,7 +146,7 @@ mod tests {
             container("e", Some("b"), Running),
         ];
         let found: Vec<_> = Grouping::default()
-            .projects(&all)
+            .projects(&all, [])
             .into_iter()
             .map(|p| (p.name, p.running, p.total, p.status))
             .collect();
@@ -158,7 +167,7 @@ mod tests {
             container("b", Some("shop-wt-fix_1_0123abcd"), ContainerState::Running),
             container("c", Some("other"), ContainerState::Running),
         ];
-        let projects = grouping().projects(&all);
+        let projects = grouping().projects(&all, []);
         let nested = projects.iter().find(|p| p.parent.is_some()).unwrap();
         assert_eq!(
             (nested.parent.as_deref(), nested.ticket.as_deref()),
@@ -182,7 +191,7 @@ mod tests {
             Some("shop-wt-fix_1_0123abcd"),
             ContainerState::Exited,
         )];
-        let projects = grouping().projects(&all);
+        let projects = grouping().projects(&all, []);
         assert_eq!(projects.len(), 2);
         assert_eq!(
             (projects[0].name.as_deref(), projects[0].total),
@@ -199,7 +208,7 @@ mod tests {
         };
         let own = Grouping::new(&[group("shop", "shop")])
             .unwrap()
-            .projects(&all);
+            .projects(&all, []);
         assert_eq!((own.len(), own[0].parent.as_deref()), (1, None));
 
         let all = [
@@ -209,7 +218,7 @@ mod tests {
         let circle = Grouping::new(&[group("^a$", "b"), group("^b$", "a")]).unwrap();
         assert!(
             circle
-                .projects(&all)
+                .projects(&all, [])
                 .iter()
                 .all(|project| project.parent.is_none())
         );

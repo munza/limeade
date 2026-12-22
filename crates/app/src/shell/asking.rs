@@ -402,7 +402,7 @@ fn sizes_text(sizes: Sizes) -> Option<String> {
     (!parts.is_empty()).then(|| format!("It starts again with {}.", parts.join(", ")))
 }
 
-fn warning(text: String, tokens: &Tokens) -> AnyElement {
+pub(super) fn warning(text: String, tokens: &Tokens) -> AnyElement {
     div()
         .p(px(10.))
         .rounded(px(7.))

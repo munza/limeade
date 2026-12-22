@@ -42,3 +42,19 @@ Volume sizes come only from `/system/df`. It can take many seconds, so list firs
 - An unnamed Postgres volume is never in a bulk removal, before or after its container is removed.
 - Live tests with labelled objects: remove an unused volume, image and network; a volume that comes into use while the dialog is open is not removed.
 - The code has no call to a prune endpoint, and a test or lint checks that.
+
+## As built
+
+- `engine/src/resources.rs` holds every rule: statuses, what a removal needs, and the read right before each delete. `Engine::resources`, `volume_sizes`, `plan_resource_removal` and `remove_resources` are for all front ends. A plan with `type_name` needs that name typed.
+- A volume with data goes **alone**. The engine refuses it next to other items, not only the window.
+- `db` counts as a word, or at the start or end of one, so that `sandbox-venv` is not a database. The other names count anywhere.
+- An unnamed volume is never rebuildable, whatever the pattern. It is shown and typed by the first 12 characters of its ID.
+- An image is removed name by name and without its untagged parents (`noprune`), because Docker wants force to remove one with several names by its ID.
+- A network that only stopped containers use can be removed. The question says that they need it to start again.
+- The Docker library cannot send the `type` filter of `/system/df`, so the engine adds it to the request. Before that, the question before deleting a profile never showed the size of its volumes.
+- The window reads the 3 lists together, when Docker reports a change or a container starts or stops. Sizes are read only while Volumes is open.
+- A section keeps the selected project of the one before. The containers' open tab waits until its section is opened again.
+- `Space` ticks, `⌘⌫` removes what is ticked in that project or else the current row, `↩` follows **Used by**. `⌘K` can select all that is removable in a project.
+- In a narrow window, the status and **Used by** share a column.
+- `colimactl volumes --sizes` waits for the sizes. Without it they are `null`.
+- Changing `rebuildable` needs a new start of the app.

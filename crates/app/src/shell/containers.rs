@@ -14,19 +14,20 @@ use super::{
     Shell,
     acting::failure_word,
     keyboard::{Area, Spot},
+    resources::section_name,
     usage,
 };
 use crate::{
     layout::{self, sized},
     list::Item,
-    nav::{Filter, Place},
+    nav::Filter,
     theme::Tokens,
     tree, when,
     widgets::{badge, busy_mark, icon, link, ring, status_mark, status_word},
 };
 
 /// Space between two panels. Part of a line, because the list ignores a line's margin.
-const GAP: f32 = 8.;
+pub(super) const GAP: f32 = 8.;
 const ROW: f32 = 42.;
 
 impl Shell {
@@ -34,7 +35,7 @@ impl Shell {
         div()
             .id("list")
             .role(Role::List)
-            .aria_label("Containers")
+            .aria_label(section_name(self.section()))
             .relative()
             .flex_1()
             .min_h_0()
@@ -78,6 +79,12 @@ impl Shell {
                 }
                 None => div().into_any_element(),
             },
+            Some(Item::GroupTitles(owner)) => self.render_group_titles(owner, width, cx),
+            Some(Item::Group { owner, open }) => self.render_group(index, owner, *open, cx),
+            Some(Item::Resource { id, last }) => {
+                let slice = if *last { Slice::Last } else { Slice::Middle };
+                self.render_resource(id, slice, width, cx)
+            }
             None => div().into_any_element(),
         }
     }
@@ -210,7 +217,7 @@ impl Shell {
             .rounded(px(7.))
             .map(|row| {
                 if on {
-                    row.bg(tokens.raise)
+                    row.bg(tokens.chosen)
                 } else {
                     row.hover(move |s| s.bg(hover))
                 }
@@ -296,7 +303,7 @@ impl Shell {
         let tokens = Tokens::of(cx);
         let filter = &self.nav.open().filter;
         let project = match filter {
-            Filter::All => return None,
+            Filter::All | Filter::Shared => return None,
             _ => self
                 .projects
                 .iter()
@@ -330,7 +337,7 @@ impl Shell {
             )
         };
         let parent = project.parent.clone().map(|parent| {
-            let to = Place::List(Filter::Project(parent.clone()));
+            let to = self.list_place(Filter::Project(parent.clone()));
             field("Made from").child(
                 link("parent", parent, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.go(to.clone(), cx))),
@@ -381,45 +388,9 @@ impl Shell {
                     )
                 }))
                 .children(parent)
-                .child(div().text_color(tokens.ink3).child(uses(&containers))),
+                .child(self.render_section_links(project, cx)),
         )
     }
-}
-
-/// How many of each kind the containers use, each counted once.
-fn uses(containers: &[&Container]) -> String {
-    let count = |names: Vec<&str>, one: &str| {
-        let names: std::collections::BTreeSet<_> = names.into_iter().collect();
-        let plural = if names.len() == 1 { "" } else { "s" };
-        format!("{} {one}{plural}", names.len())
-    };
-    [
-        count(
-            containers.iter().map(|c| c.id.as_str()).collect(),
-            "container",
-        ),
-        count(
-            containers
-                .iter()
-                .flat_map(|c| &c.mounts)
-                .filter_map(|m| m.name.as_deref())
-                .collect(),
-            "volume",
-        ),
-        count(
-            containers.iter().map(|c| c.image.as_str()).collect(),
-            "image",
-        ),
-        count(
-            containers
-                .iter()
-                .flat_map(|c| &c.networks)
-                .map(String::as_str)
-                .collect(),
-            "network",
-        ),
-    ]
-    .join("  ·  ")
 }
 
 /// What the mark alone does not say.
@@ -470,14 +441,14 @@ fn render_port(container: &Container, cx: &Context<'_, Shell>) -> Div {
 /// Which part of a panel's border a line draws. The panel is drawn in slices, so that only the
 /// lines in view exist.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Slice {
+pub(super) enum Slice {
     Only,
     First,
     Middle,
     Last,
 }
 
-fn panel(slice: Slice, tokens: &Tokens) -> Div {
+pub(super) fn panel(slice: Slice, tokens: &Tokens) -> Div {
     div()
         .px(px(4.))
         .border_x_1()
@@ -491,7 +462,7 @@ fn panel(slice: Slice, tokens: &Tokens) -> Div {
         })
 }
 
-fn columns() -> Div {
+pub(super) fn columns() -> Div {
     div()
         .h(sized(ROW))
         .px(px(10.))
@@ -500,7 +471,7 @@ fn columns() -> Div {
         .gap(px(14.))
 }
 
-fn name_column() -> Div {
+pub(super) fn name_column() -> Div {
     div().flex_1().min_w_0()
 }
 
@@ -519,7 +490,7 @@ fn usage_columns(usage: Option<(String, String)>) -> [Div; 2] {
 
 /// How many columns fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Width {
+pub(super) enum Width {
     Narrow,
     /// With CPU and memory.
     Middle,

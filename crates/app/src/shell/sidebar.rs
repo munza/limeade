@@ -1,3 +1,4 @@
+use engine::ResourceKind;
 use gpui_kit::{
     AnyElement, AppContext, Context, CursorStyle, DragMoveEvent, Empty, InteractiveElement,
     IntoElement, MouseButton, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled,
@@ -8,14 +9,15 @@ use gpui_kit::{
 use super::{
     Shell,
     keyboard::{Area, Spot},
+    resources::{KINDS, section_icon, section_name},
 };
 use crate::{
     actions::{ShowSettings, ToggleSidebar, labelled},
     layout::{self, sized},
     nav::{Filter, Place},
     theme::Tokens,
-    tree::{self, Row},
-    widgets::{Control, badge, focused, icon, icon_button, status_mark},
+    tree::Row,
+    widgets::{Control, badge, focused, icon_button, status_mark},
 };
 
 const INDENT: Pixels = px(8.);
@@ -94,24 +96,41 @@ impl Shell {
     fn render_projects(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let tokens = Tokens::of(cx);
         let readable = self.is_readable();
-        let folds = self.folds_here();
         let selected = self.selected_project();
+        let here = self.section();
         let containers = &self.snapshot.containers;
         let running: usize = self.projects.iter().map(|project| project.running).sum();
 
         let at = |spot: Spot| self.cursor.is_at(&spot);
-        let section = row(("section", 0_usize), true, INDENT, &tokens)
-            .aria_label("Containers")
-            .map(|row| focused(row, at(Spot::Section), &tokens))
-            .child(icon(IconName::LayoutDashboard))
-            .child("Containers")
-            .when(readable, |row| {
-                row.child(badge(containers.len().to_string(), &tokens))
+        let sections: Vec<_> = std::iter::once(None)
+            .chain(KINDS.map(Some))
+            .enumerate()
+            .map(|(index, section)| {
+                let name = section_name(section);
+                let count = match section {
+                    None => Some(containers.len()),
+                    Some(kind) => self.resources_of(kind).map(<[_]>::len),
+                };
+                row(("section", index), here == section, INDENT, &tokens)
+                    .aria_label(name)
+                    .map(|row| focused(row, at(Spot::Section(section)), &tokens))
+                    .child(section_icon(section))
+                    .child(name)
+                    .children(
+                        count
+                            .filter(|_| readable)
+                            .map(|count| badge(count.to_string(), &tokens)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.clicked(Area::Sidebar, Spot::Section(section));
+                        this.go_to_section(section, cx);
+                    }))
             })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.clicked(Area::Sidebar, Spot::Section);
-                this.go_to_section(cx);
-            }));
+            .collect();
+        let all_count = match here {
+            None => format!("{running}/{}", containers.len()),
+            Some(kind) => self.resources_of(kind).map_or(0, <[_]>::len).to_string(),
+        };
         let all = row(
             ("project", 0_usize),
             selected == Some(Filter::All),
@@ -122,24 +141,28 @@ impl Shell {
         .map(|row| focused(row, at(Spot::Projects(Filter::All)), &tokens))
         .child(status_mark(self.worst_status(), &tokens))
         .child("All projects")
-        .child(badge(format!("{running}/{}", containers.len()), &tokens))
+        .child(badge(all_count, &tokens))
         .on_click(cx.listener(|this, _, _, cx| {
             this.clicked(Area::Sidebar, Spot::Projects(Filter::All));
-            this.go(Place::List(Filter::All), cx);
+            this.go(this.list_place(Filter::All), cx);
         }));
-        let rows: Vec<_> = tree::rows(&self.projects, &self.order, &folds)
+        let rows: Vec<_> = self
+            .sidebar_rows()
             .into_iter()
             .enumerate()
-            .map(|(index, project)| {
-                let filter = Filter::project(project.name.as_deref());
+            .map(|(index, (filter, project))| {
                 let on = selected.as_ref() == Some(&filter);
-                let here = at(Spot::Projects(filter.clone()));
-                if here && self.reveal.take() {
-                    // After the section, the line and All projects.
-                    self.sidebar_scroll.scroll_to_item(index + 3);
+                let focus = at(Spot::Projects(filter.clone()));
+                if focus && self.reveal.take() {
+                    // After the sections, the line and All projects.
+                    self.sidebar_scroll.scroll_to_item(index + 6);
                 }
-                Self::render_project(index + 1, project, on, filter, &tokens, cx)
-                    .map(|row| focused(row, here, &tokens))
+                let count = match here {
+                    None => format!("{}/{}", project.running, project.total),
+                    Some(_) => project.total.to_string(),
+                };
+                Self::render_project(index + 1, project, count, on, filter, cx)
+                    .map(|row| focused(row, focus, &tokens))
             })
             .collect();
 
@@ -152,7 +175,7 @@ impl Shell {
             .px(px(8.))
             .pt(px(2.))
             .pb(px(12.))
-            .child(section)
+            .children(sections)
             .when(readable, |list| {
                 list.child(div().h(px(1.)).my(px(10.)).bg(tokens.line))
                     .child(all)
@@ -163,11 +186,13 @@ impl Shell {
     fn render_project(
         index: usize,
         project: Row,
+        count: String,
         on: bool,
         filter: Filter,
-        tokens: &Tokens,
         cx: &mut Context<'_, Self>,
     ) -> Control {
+        let tokens = &Tokens::of(cx);
+        let shared = filter == Filter::Shared;
         let fold = project
             .folded
             .zip(project.name.clone())
@@ -191,16 +216,17 @@ impl Shell {
             tokens,
         )
         .aria_label(project.label.clone())
-        .child(status_mark(project.status, tokens))
+        .child(if shared {
+            div().w(px(9.)).flex_none().into_any_element()
+        } else {
+            status_mark(project.status, tokens)
+        })
         .child(div().min_w_0().truncate().child(project.label))
-        .child(badge(
-            format!("{}/{}", project.running, project.total),
-            tokens,
-        ))
+        .child(badge(count, tokens))
         .children(fold.map(|fold| div().ml_auto().child(fold)))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.clicked(Area::Sidebar, Spot::Projects(filter.clone()));
-            this.go(Place::List(filter.clone()), cx);
+            this.go(this.list_place(filter.clone()), cx);
         }))
     }
 
@@ -215,14 +241,29 @@ impl Shell {
         }
     }
 
-    /// The section's button opens its list, and from there All projects.
-    pub(super) fn go_to_section(&mut self, cx: &mut Context<'_, Self>) {
-        let filter = match self.nav.active_tab() {
-            Some(_) => self.nav.open().filter.clone(),
-            None if self.nav.is_at_colima() => self.nav.open().filter.clone(),
-            None => Filter::All,
+    /// A section opens where it was left, and from there its list, and from there All projects.
+    pub(super) fn go_to_section(
+        &mut self,
+        section: Option<ResourceKind>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let open = self.nav.open();
+        let here = open.section == section && !open.colima;
+        let filter = if here && self.nav.active_tab().is_none() {
+            Filter::All
+        } else {
+            open.filter.clone()
         };
-        self.go(Place::List(filter), cx);
+        let waiting = open
+            .tabs
+            .iter()
+            .find(|tab| Some(&tab.id) == open.active.as_ref());
+        let place = match (section, waiting) {
+            (Some(kind), _) => Place::Resources(kind, filter),
+            (None, Some(tab)) if !here => Place::Container(tab.clone()),
+            (None, _) => Place::List(filter.for_containers()),
+        };
+        self.go(place, cx);
     }
 
     fn render_edge(cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {

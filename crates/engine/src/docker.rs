@@ -461,7 +461,16 @@ impl Connection {
         answer.ok().flatten()?.ok()
     }
 
-    async fn read_containers(&self, cache: &mut DetailsCache) -> Result<Vec<Listed>, EngineError> {
+    /// Without what takes a request per container, such as exit codes. Sorted by name.
+    pub(crate) async fn containers_in_brief(&self) -> Result<Vec<Container>, EngineError> {
+        let mut containers = tokio::time::timeout(LIST_TIMEOUT, self.read_summaries())
+            .await
+            .unwrap_or_else(|_elapsed| Err(no_answer(LIST_TIMEOUT)))?;
+        containers.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        Ok(containers)
+    }
+
+    async fn read_summaries(&self) -> Result<Vec<Container>, EngineError> {
         let options = ListContainersOptionsBuilder::new().all(true).build();
         let summaries = self
             .docker
@@ -474,9 +483,14 @@ impl Connection {
                 )
                 .cause(error.to_string())
             })?;
-        let mut listed: Vec<Listed> = summaries
+        Ok(summaries.into_iter().filter_map(container).collect())
+    }
+
+    async fn read_containers(&self, cache: &mut DetailsCache) -> Result<Vec<Listed>, EngineError> {
+        let mut listed: Vec<Listed> = self
+            .read_summaries()
+            .await?
             .into_iter()
-            .filter_map(container)
             .map(|container| Listed {
                 container,
                 restarts: 0,

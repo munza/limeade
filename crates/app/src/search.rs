@@ -1,10 +1,13 @@
-//! Finds containers and projects by words.
+//! Finds containers, projects and other things by words.
+
+use engine::ResourceKind;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Goal {
     /// `None` for containers without a project.
     Project(Option<String>),
     Container(String),
+    Resource(ResourceKind, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

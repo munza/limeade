@@ -14,6 +14,8 @@ pub struct Tokens {
     pub pane: Rgba,
     pub raise: Rgba,
     pub hover: Rgba,
+    /// Of the row that is selected in a list. `raise` cannot be seen on a light pane.
+    pub chosen: Rgba,
     pub line: Rgba,
     pub focus: Rgba,
     pub ink: Rgba,
@@ -45,6 +47,7 @@ impl Tokens {
             pane: pick(0x16_1818, 0xff_ffff),
             raise: pick(0x21_2424, 0xff_ffff),
             hover: pick(0x1b_1e1e, 0xe2_e6e4),
+            chosen: pick(0x21_2424, 0xe9_edeb),
             line: pick(0x26_2929, 0xda_dfdc),
             focus: pick(0x5b_6260, 0x8d_9693),
             ink: pick(0xec_eeed, 0x17_1a19),

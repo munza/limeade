@@ -15,8 +15,7 @@ use tokio::sync::Mutex;
 
 use crate::{
     Client, Confirmed, Container, EngineError, ErrorCode, Outcome, Plan, Target,
-    docker::{Connection, DetailsCache},
-    token::Token,
+    docker::Connection, token::Token,
 };
 
 /// Docker walks through every file to know a volume's size.
@@ -147,12 +146,11 @@ impl Rules {
         client: &Client,
         kind: ResourceKind,
     ) -> Result<Vec<Resource>, EngineError> {
-        let mut cache = DetailsCache::default();
         let (raw, containers) = tokio::join!(
             read(&client.connection, kind),
-            client.connection.containers(&mut cache),
+            client.connection.containers_in_brief(),
         );
-        let containers: Vec<_> = containers?.into_iter().map(|item| item.container).collect();
+        let containers = containers?;
         let mut all: Vec<_> = raw?
             .into_iter()
             .map(|raw| self.resource(kind, raw, &containers))
