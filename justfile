@@ -22,11 +22,9 @@ bundle folder profile:
     set -euo pipefail
     cargo build -p limeade-app --locked --profile {{profile}}
     version=$(cargo pkgid -p limeade-app | sed 's/.*[#@]//')
-    contents=target/{{folder}}/Limeade.app/Contents
-    mkdir -p "$contents/MacOS" "$contents/Resources"
-    # A new file each time: macOS can refuse a signed program that was written over.
-    rm -f "$contents/MacOS/limeade-app"
-    cp target/{{folder}}/limeade-app "$contents/MacOS/"
+    app=target/{{folder}}/Limeade.app
+    contents=$app/Contents
+    packaging/bundle.sh target/{{folder}}/limeade-app "$version" "$app"
     # Nix links its own copy of what macOS has too, and that copy can be cleaned up.
     /usr/bin/otool -L "$contents/MacOS/limeade-app" | awk '/\/nix\/store\/.*libiconv/ {print $1}' | while read -r library; do
         /usr/bin/install_name_tool -change "$library" /usr/lib/libiconv.2.dylib "$contents/MacOS/limeade-app" 2>/dev/null
@@ -35,13 +33,19 @@ bundle folder profile:
         echo "The app still needs these files of Nix" >&2
         exit 1
     fi
-    cp docs/design/logo/Limeade.icns "$contents/Resources/"
-    cp crates/app/Info.plist "$contents/Info.plist"
-    for key in CFBundleShortVersionString CFBundleVersion; do
-        /usr/bin/plutil -replace "$key" -string "$version" "$contents/Info.plist"
-    done
     # For this Mac only. Giving it to others needs a certificate from Apple.
-    /usr/bin/codesign --force --sign - target/{{folder}}/Limeade.app
+    /usr/bin/codesign --force --sign - "$app"
+
+# The Homebrew formula for a release, as `target/limeade.rb`: where the source is, and its archive
+formula homepage url archive:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(cargo pkgid -p limeade-app | sed 's/.*[#@]//')
+    sum=$(/usr/bin/shasum -a 256 "{{archive}}" | cut -d ' ' -f 1)
+    mkdir -p target
+    sed -e "s|@HOMEPAGE@|{{homepage}}|" -e "s|@URL@|{{url}}|" -e "s|@VERSION@|$version|" \
+        -e "s|@SHA256@|$sum|" packaging/limeade.rb > target/limeade.rb
+    echo target/limeade.rb
 
 fix:
     cargo fmt --all
