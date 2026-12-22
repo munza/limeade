@@ -12,13 +12,13 @@ A native macOS app for Colima that covers daily Docker work, and does three thin
 
 ## Decisions
 
-| Topic | Choice | Why |
-|---|---|---|
-| UI | GPUI 0.3.0 with GPUI Kit 1.1.0, pinned | All Rust; has virtual lists, tables, charts, dialogs |
-| Docker | `bollard` over the Unix socket | Typed, async, covers the Engine API |
-| Compose, builds, Colima | Run `docker compose`, `docker buildx`, `colima` | Not part of the Engine API |
-| State | Docker is the source of truth; no database | Nothing to get out of sync |
-| Toolchain | Rust 1.100.1 through the Nix shell | GPUI 0.3.0 does not compile on 1.99.1 |
+| Topic                   | Choice                                          | Why                                                  |
+| ----------------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| UI                      | GPUI 0.3.0 with GPUI Kit 1.1.0, pinned          | All Rust; has virtual lists, tables, charts, dialogs |
+| Docker                  | `bollard` over the Unix socket                  | Typed, async, covers the Engine API                  |
+| Compose, builds, Colima | Run `docker compose`, `docker buildx`, `colima` | Not part of the Engine API                           |
+| State                   | Docker is the source of truth; no database      | Nothing to get out of sync                           |
+| Toolchain               | Rust 1.100.1 through the Nix shell              | GPUI 0.3.0 does not compile on 1.99.1                |
 
 ## Architecture
 
@@ -77,19 +77,19 @@ A database can keep its data in an **anonymous volume**, which a routine "prune 
 
 ## Phases
 
-Phases 1 to 5 make version 1.
+Phases 1 to 5 make version 1. `docs/features/README.md` splits them into features with a spec each.
 
-| # | Phase | Done when |
-|---|---|---|
-| 1 | **Engine, read only:** discovery, connect, list, events, reconnect | A live test lists the same containers as `docker ps -a`; stopping the socket gives a "not running" state, not an error |
-| 2 | **Container list:** sidebar groups, search, status, ports, health, restart-loop badge | Changes from the CLI appear within 1 s; the mailer container shows as looping |
-| 3 | **Actions:** start, stop, restart, remove, open port, copy ID; whole project start and stop | Tested on throwaway labelled containers; safety rules 2 and 3 have tests |
-| 4 | **Logs and stats:** follow, search, ANSI colours, CPU and memory charts | 10,000 lines a second for 1 minute keeps the UI responsive and memory flat |
-| 5 | **Colima:** status, start, stop, restart, CPU and memory settings | Works when opened from Finder; rule 7 holds |
-| 6 | **Images, volumes, networks, safe cleanup** | Every volume class has a test; an unnamed Postgres volume is never offered in bulk |
-| 7 | **Compose and shell:** `up` and `down` with output; shell opens in the chosen terminal | Uses the config files in the project's labels; reports missing ones |
-| 8 | **Daily use:** `.app` bundle, menu bar item, restart-loop notification | Runs for a day without memory growth |
-| 9 | **Later, if missed:** builds, registry login, volume file browser, `docker cp`, embedded terminal | Decided after using version 1 |
+| #   | Phase                                                                                             | Done when                                                                                                              |
+| --- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Engine, read only:** discovery, connect, list, events, reconnect                                | A live test lists the same containers as `docker ps -a`; stopping the socket gives a "not running" state, not an error |
+| 2   | **Container list:** sidebar groups, search, status, ports, health, restart-loop badge             | Changes from the CLI appear within 1 s; the mailer container shows as looping                                        |
+| 3   | **Actions:** start, stop, restart, remove, open port, copy ID; whole project start and stop       | Tested on throwaway labelled containers; safety rules 2 and 3 have tests                                               |
+| 4   | **Logs and stats:** follow, search, ANSI colours, CPU and memory charts                           | 10,000 lines a second for 1 minute keeps the UI responsive and memory flat                                             |
+| 5   | **Colima:** status, start, stop, restart, CPU and memory settings                                 | Works when opened from Finder; rule 7 holds                                                                            |
+| 6   | **Images, volumes, networks, safe cleanup**                                                       | Every volume class has a test; an unnamed Postgres volume is never offered in bulk                                      |
+| 7   | **Compose and shell:** `up` and `down` with output; shell opens in the chosen terminal            | Uses the config files in the project's labels; reports missing ones                                                    |
+| 8   | **Daily use:** `.app` bundle, menu bar item, restart-loop notification                            | Runs for a day without memory growth                                                                                   |
+| 9   | **Later, if missed:** builds, registry login, volume file browser, `docker cp`, embedded terminal | Decided after using version 1                                                                                          |
 
 **Restart loop** means `restarting` now, or at least 3 unplanned exits in 10 minutes. The total restart count alone does not count, since it never resets while the container lives.
 
@@ -102,13 +102,13 @@ Phases 1 to 5 make version 1.
 
 ## Risks
 
-| Risk | Plan |
-|---|---|
-| GPUI is pre-1.0 and changes | Exact pins; UI kept apart from `engine` |
-| GPUI has no menu bar item that I found | Check the `tray-icon` crate at the start of phase 8 |
-| The menu bar may need `unsafe`, which is forbidden | Keep it in a dependency, or a small crate with its own lint setting |
-| Dependencies are heavy (about 800 crates in the test build) | Optimise them once; keep `engine` separate so its tests stay quick |
-| A log or environment view shows secrets | Hide environment values until clicked; never write logs to disk |
+| Risk                                                        | Plan                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------- |
+| GPUI is pre-1.0 and changes                                 | Exact pins; UI kept apart from `engine`                             |
+| GPUI has no menu bar item that I found                      | Check the `tray-icon` crate at the start of phase 8                 |
+| The menu bar may need `unsafe`, which is forbidden          | Keep it in a dependency, or a small crate with its own lint setting |
+| Dependencies are heavy (about 800 crates in the test build) | Optimise them once; keep `engine` separate so its tests stay quick  |
+| A log or environment view shows secrets                     | Hide environment values until clicked; never write logs to disk     |
 
 ## Open questions
 

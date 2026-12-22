@@ -1,0 +1,40 @@
+# 10 Volumes, images, networks
+
+**Goal:** see what each project has, what uses it, and clean up without losing data.
+
+**Design:** `DESIGN.md`, Links, and Rules 4 and 5; `PLAN.md`, all Safety rules.
+
+## Behaviour
+
+- Grouped by project like containers, never by status. Project from the Compose label, else from the containers that use it. Used by several: **Shared**. Otherwise: **No project**.
+- **Row:** name, status, used by, size. **Used by** is a link for 1 container and opens a list for more.
+- Links from container details (03) now work.
+
+| Status      | Applies to        | When                                                               | Removal                 |
+| ----------- | ----------------- | ------------------------------------------------------------------ | ----------------------- |
+| In use      | Volume, image     | Any container uses it, also a stopped one                          | None                    |
+| In use      | Network           | A running container uses it                                        | None                    |
+| Unused      | Image, network    | Not in use                                                         | Tick, in bulk           |
+| Rebuildable | Volume            | Not in use, matches a pattern in `rebuildable`, is not likely data | Tick, in bulk           |
+| Likely data | Volume            | Not in use, was mounted at a database path, or is named like one   | One at a time, type its name |
+| Unknown     | Volume            | Anything else                                                      | One at a time, type its name |
+
+- **Likely data wins** over a rebuildable pattern.
+- Database paths: `/var/lib/postgresql`, `/var/lib/mysql`, `/data` and below, `/var/lib/redis`, `/bitnami`. Names with `pgdata`, `postgres`, `mysql`, `mariadb`, `mongo`, `redis` or `db`. An unnamed volume whose container is gone has no path left, so it is **Unknown**.
+- New config key: `rebuildable = ["-venv$", "node[-_]modules$"]`. There is no built-in pattern.
+- Leave out Docker's own networks `bridge`, `host` and `none`.
+- An image with several tags is one row. Removing it removes all tags, and the dialog lists them.
+- Images without a tag show as `<none>` with a short ID.
+- **Remove** appears in the project's header once something is ticked, and acts on that project's ticks only.
+- Read each item again right before deleting it. Never use force for a volume or an image. Report each failure and go on.
+
+## Sizes
+
+Volume sizes come only from `/system/df`. It can take many seconds, so list first with "…" for the size, then fill in. Ask only for volumes when that is all you need, keep the result for 5 minutes, and never run 2 at once.
+
+## Acceptance
+
+- Unit tests for every status, and for likely data over rebuildable.
+- An unnamed Postgres volume is never in a bulk removal, before or after its container is removed.
+- Live tests with labelled objects: remove an unused volume, image and network; a volume that comes into use while the dialog is open is not removed.
+- The code has no call to a prune endpoint, and a test or lint checks that.

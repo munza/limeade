@@ -1,6 +1,6 @@
 # colima-gui
 
-macOS desktop app for Colima, in Rust with GPUI. The plan is in `docs/PLAN.md`.
+macOS desktop app for Colima, in Rust with GPUI. The plan is in `docs/PLAN.md`. **To build a feature, start at `docs/features/README.md`**: it lists the features in order, each with a spec, and says how to pick one up.
 
 ## Commands
 
