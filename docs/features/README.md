@@ -1,6 +1,6 @@
 # Features to build
 
-One spec per feature, each small enough to plan and build in one session. No app code exists yet: both crates are empty.
+One spec per feature, each small enough to plan and build in one session. `crates/testkit` has a fake Docker API and a fake `colima` program for tests.
 
 ## For the agent that picks one up
 
@@ -18,7 +18,7 @@ A claim marked **Check first** was not tested. Test it before building on it.
 
 | #   | Feature                                                  | Plan phase | Needs  | Status |
 | --- | -------------------------------------------------------- | ---------- | ------ | ------ |
-| 01  | [Engine and connection](01-engine-connection.md)         | 1          | none   | Ready  |
+| 01  | [Engine and connection](01-engine-connection.md)         | 1          | none   | Done   |
 | 13  | [Command line tool](13-cli.md)                           | 1b         | 01     | Ready  |
 | 02  | [App shell and navigation](02-app-shell.md)              | 2          | 01     | Ready  |
 | 03  | [Container lists and details](03-containers.md)          | 2          | 02     | Ready  |

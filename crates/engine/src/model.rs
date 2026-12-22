@@ -1,0 +1,122 @@
+use std::{path::PathBuf, sync::Arc};
+
+use time::OffsetDateTime;
+
+use crate::EngineError;
+
+/// Everything known about one profile at one moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    pub profile: String,
+    pub state: ProfileState,
+    /// When the containers were last read. `None` if they never were.
+    pub taken_at: Option<OffsetDateTime>,
+    /// Sorted by name. In [`ProfileState::Lost`] this is the last list that was read.
+    pub containers: Arc<[Container]>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum ProfileState {
+    /// Nothing is known yet.
+    Connecting,
+    ToolMissing,
+    /// Colima has no profile with this name.
+    NoProfile,
+    Stopped,
+    /// The profile runs something other than Docker.
+    Unsupported {
+        runtime: String,
+    },
+    Connected,
+    /// Was connected, and Docker stopped answering.
+    Lost {
+        since: OffsetDateTime,
+    },
+    /// Never connected.
+    Failed(EngineError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Container {
+    pub id: String,
+    pub name: String,
+    pub service: Option<String>,
+    pub project: Option<String>,
+    pub image: String,
+    pub image_id: String,
+    pub state: ContainerState,
+    /// `None` without a health check, and when it is not running: Docker keeps the old value.
+    pub health: Option<Health>,
+    pub looping: Loop,
+    /// Of the last exit. `None` while it runs.
+    pub exit_code: Option<i64>,
+    pub started_at: Option<OffsetDateTime>,
+    pub finished_at: Option<OffsetDateTime>,
+    pub ports: Vec<Port>,
+    pub mounts: Vec<Mount>,
+    pub networks: Vec<String>,
+    pub compose: Option<Compose>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerState {
+    Created,
+    Running,
+    Paused,
+    Restarting,
+    Stopping,
+    Exited,
+    Removing,
+    Dead,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    Starting,
+    Healthy,
+    Unhealthy,
+}
+
+/// Whether a container keeps exiting and starting again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loop {
+    Yes,
+    /// It looks like one, but it was not watched long enough to be sure.
+    Possible,
+    No,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Port {
+    pub private: u16,
+    /// `None` when the port is not reachable from the Mac.
+    pub public: Option<u16>,
+    pub protocol: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mount {
+    pub kind: MountKind,
+    /// The volume's name.
+    pub name: Option<String>,
+    pub source: String,
+    pub destination: String,
+    pub writable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MountKind {
+    Volume,
+    Bind,
+    Other,
+}
+
+/// Where a Compose project came from, read from the container's labels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compose {
+    pub config_files: Vec<PathBuf>,
+    pub working_dir: Option<PathBuf>,
+    pub environment_files: Vec<PathBuf>,
+}

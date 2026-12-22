@@ -20,8 +20,12 @@
 | ----------------- | ---------------------------------------------------------- |
 | `ToolMissing`     | `colima` was not found                                     |
 | `Stopped`         | The profile exists but is not running                      |
-| `Starting(step)`  | This app is starting it (07)                               |
-| `StartFailed`     | The last start failed (07)                                 |
+| `Connecting`      | Nothing is known yet                                       |
+| `NoProfile`       | Colima has no profile with this name                       |
+| `Unsupported`     | The profile's runtime is not `docker`                      |
+| `Failed(error)`   | Never connected, so there is no list to keep               |
+| `Starting(step)`  | This app is starting it (07 adds it)                       |
+| `StartFailed`     | The last start failed (07 adds it)                         |
 | `Connected`       | List read and event stream open                            |
 | `Lost { since }`  | Was connected; no answer to a ping within 3 s, or the stream ended |
 
@@ -31,12 +35,15 @@ In `Lost`, keep the last snapshot with its time and retry after 1, 2, 4, 8 and t
 
 - `Snapshot { profile, state, taken_at, containers }`, sent on a `watch` channel. Volumes, images and networks are added in 10.
 - `Container { id, name, service, project, image, image_id, state, health, exit_code, started_at, finished_at, ports, mounts, networks, compose }`.
+- `started_at`, `finished_at` and `exit_code` are not in Docker's list, so each container is inspected once, and again only after an event about it.
+- `health` is empty unless the container runs: Docker keeps the last value of a stopped one.
+- Events named `exec_*` are ignored. Every health check sends 3.
 - `compose` comes from the labels `com.docker.compose.project`, `.service`, `.project.config_files` (comma-separated), `.project.working_dir` and, if set, `.project.environment_file`.
 - Environment values are **not** in the snapshot. They are read only when shown (03).
 
 ## Restart loop
 
-`restarting` now, or at least 3 unplanned exits in 10 minutes. Each container has `loop`: `yes`, `possible` or `no`.
+`restarting` now, or at least 3 unplanned exits in 10 minutes. Each container has `looping`: `yes`, `possible` or `no`.
 
 **While watching:** count `die` events, leaving out those that follow a stop, kill or restart the app or the CLI asked for (a `kill` event comes just before). `possible` is not used after 10 minutes of watching.
 
