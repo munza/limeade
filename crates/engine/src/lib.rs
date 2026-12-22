@@ -12,15 +12,22 @@ mod error;
 mod follow;
 mod group;
 mod host;
+mod lock;
 mod logs;
 mod looping;
 mod model;
+mod output;
+mod profile;
 mod query;
+mod sizes;
 mod stats;
+mod token;
 mod wait;
 mod watch;
 
 use std::{sync::Arc, time::Duration};
+
+use tokio::sync::mpsc;
 
 pub use actions::{Action, Confirmed, Outcome, Plan, Target};
 pub use client::{Client, ContainerDetails, Secret, Variable};
@@ -35,7 +42,12 @@ pub use model::{
     Compose, Container, ContainerState, Health, Loop, Mount, MountKind, Port, ProfileState,
     Snapshot,
 };
+pub use profile::{
+    Data, NewProfile, Processor, ProfileChange, ProfileConfirmed, ProfilePlan, Progress, Step,
+    Volumes,
+};
 pub use query::{ContainerStatus, find_container};
+pub use sizes::Sizes;
 pub use stats::{Reading, Stats};
 pub use wait::Goal;
 pub use watch::Watch;
@@ -96,6 +108,58 @@ impl Engine {
 
     pub async fn profiles(&self) -> Result<Vec<Profile>, EngineError> {
         Colima::new(&self.host)?.list().await
+    }
+
+    /// Starts a stopped profile, with these sizes and those that wait for the next start. The work
+    /// goes on when the receiver is dropped, and Colima finishes when this program ends. Needs a
+    /// Tokio runtime, as do the other changes.
+    ///
+    /// `force_stop` first ends what is left of a machine that crashed, for
+    /// [`ErrorCode::DiskLocked`]. It never stops a profile that runs.
+    pub async fn start_profile(
+        &self,
+        profile: &str,
+        sizes: Sizes,
+        force_stop: bool,
+    ) -> Result<mpsc::Receiver<Progress>, EngineError> {
+        profile::start(&self.host, profile, sizes, force_stop).await
+    }
+
+    /// Creates a profile and starts it. The Docker context stays as it is.
+    pub async fn create_profile(
+        &self,
+        new: NewProfile,
+    ) -> Result<mpsc::Receiver<Progress>, EngineError> {
+        profile::create(&self.host, new).await
+    }
+
+    /// What a stop, restart or delete would do.
+    pub async fn plan_profile_change(
+        &self,
+        profile: &str,
+        change: &ProfileChange,
+    ) -> Result<ProfilePlan, EngineError> {
+        profile::plan(&self.host, profile, change).await
+    }
+
+    /// Does what a plan showed, if it is still true.
+    pub async fn change_profile(
+        &self,
+        profile: &str,
+        change: ProfileChange,
+        token: &str,
+    ) -> Result<ProfileConfirmed, EngineError> {
+        profile::change(&self.host, profile, change, token).await
+    }
+
+    /// Sizes that the next start of a profile will use.
+    pub fn waiting_sizes(&self, profile: &str) -> Result<Sizes, EngineError> {
+        sizes::waiting(&self.host.files, profile)
+    }
+
+    /// Keeps sizes for the next start. Empty ones forget what was kept.
+    pub async fn save_sizes(&self, profile: &str, sizes: Sizes) -> Result<(), EngineError> {
+        profile::save_sizes(&self.host, profile, sizes).await
     }
 
     /// Reads one profile once. A profile that is not running is a state, not an error.

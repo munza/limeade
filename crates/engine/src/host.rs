@@ -35,6 +35,8 @@ pub struct Host {
     pub colima: Option<PathBuf>,
     pub docker: Option<PathBuf>,
     pub colima_home: PathBuf,
+    /// Our own folder, with the config, locks and logs of starts.
+    pub files: PathBuf,
     /// `PATH` for the programs we start. Colima looks up `docker`, `limactl` and `sw_vers` itself.
     pub path: OsString,
 }
@@ -94,6 +96,7 @@ impl Host {
             colima: find(&config.colima, "colima"),
             docker: find(&config.docker, "docker"),
             colima_home: colima_home(config, env),
+            files: env.home.join(".config/colima-gui"),
             path: env::join_paths(&unique).unwrap_or_default(),
         }
     }

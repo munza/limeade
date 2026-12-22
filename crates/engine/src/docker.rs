@@ -14,8 +14,9 @@ use bollard::{
         EventMessageTypeEnum, MountPoint, PortSummary, PortSummaryTypeEnum,
     },
     query_parameters::{
-        ListContainersOptionsBuilder, ListVolumesOptions, LogsOptionsBuilder,
-        RemoveContainerOptionsBuilder, StatsOptionsBuilder, WaitContainerOptionsBuilder,
+        DataUsageOptionsBuilder, ListContainersOptionsBuilder, ListVolumesOptions,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StatsOptionsBuilder,
+        WaitContainerOptionsBuilder,
     },
 };
 use bytes::Bytes;
@@ -24,7 +25,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     Compose, Container, ContainerDetails, ContainerState, EngineError, ErrorCode, Health,
-    LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, Secret, Target, Variable,
+    LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, Secret, Target, Variable, Volumes,
     logs::LineBuffer,
 };
 
@@ -247,6 +248,32 @@ impl Connection {
             .filter(|volume| is_unnamed(&volume.name, &volume.labels))
             .map(|volume| volume.name)
             .collect())
+    }
+
+    /// How many volumes there are, and their size.
+    pub(crate) async fn volumes(&self) -> Result<Volumes, EngineError> {
+        let options = DataUsageOptionsBuilder::new()
+            ._type(vec!["volume".to_owned()])
+            .build();
+        let (list, usage) = tokio::join!(
+            tokio::time::timeout(
+                LIST_TIMEOUT,
+                self.docker.list_volumes(None::<ListVolumesOptions>)
+            ),
+            // Docker walks through every file, so this can take long.
+            tokio::time::timeout(ACTION_TIMEOUT, self.docker.df(Some(options))),
+        );
+        let list = list
+            .map_err(|_elapsed| no_answer(LIST_TIMEOUT))?
+            .map_err(|error| failed("The volumes could not be read", &error))?;
+        let size = match usage {
+            Ok(Ok(usage)) => usage.volume_usage.and_then(|volumes| volumes.total_size),
+            _ => None,
+        };
+        Ok(Volumes {
+            count: list.volumes.map_or(0, |volumes| volumes.len()),
+            size: size.and_then(|size| u64::try_from(size).ok()),
+        })
     }
 
     pub(crate) async fn logs(

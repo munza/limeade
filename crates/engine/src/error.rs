@@ -26,6 +26,21 @@ pub enum ErrorCode {
     /// It has to run for this.
     ContainerStopped,
     TimedOut,
+    /// Another program works on it.
+    Busy,
+    InvalidName,
+    InvalidSize,
+    ProfileExists,
+    LastProfile,
+    /// Data goes only when a person typed the name.
+    NameNeeded,
+    DiskLocked,
+    /// The disk belongs to another runtime.
+    WrongRuntime,
+    NoSpace,
+    NoNetwork,
+    /// Something of our own, such as a file that cannot be written.
+    Internal,
 }
 
 /// A failure in words a person can act on.

@@ -43,11 +43,7 @@ impl ProfileState {
             Self::Connected | Self::Connecting | Self::Lost { .. } => return None,
             Self::Failed(error) => error.clone(),
             Self::ToolMissing => EngineError::colima_missing(),
-            Self::NoProfile => EngineError::new(
-                ErrorCode::NoSuchProfile,
-                format!("Colima has no profile named {profile}"),
-            )
-            .fix("List the profiles, or start Colima to create the default one"),
+            Self::NoProfile => crate::watch::missing(profile),
             Self::Stopped => EngineError::new(
                 ErrorCode::NotRunning,
                 format!("The profile {profile} is stopped"),

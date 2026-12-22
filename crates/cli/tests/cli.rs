@@ -447,4 +447,236 @@ mod cli {
         );
         assert_ne!(plain["data"]["confirm"], warned["data"]["confirm"]);
     }
+
+    /// `work` runs with 3 containers, and `other` is stopped.
+    fn two_profiles() -> (FakeColima, FakeDocker) {
+        let (colima, docker) = running();
+        colima.profiles(&[("work", "Running"), ("other", "Stopped")]);
+        (colima, docker)
+    }
+
+    fn code(value: &Value) -> &str {
+        value["error"]["code"].as_str().unwrap_or("none")
+    }
+
+    fn calls(colima: &FakeColima) -> Vec<String> {
+        colima.calls()
+    }
+
+    #[tokio::test]
+    async fn starts_a_profile_with_sizes_that_waited() {
+        let (colima, _docker) = two_profiles();
+        let on = ["--profile", "other", "profile"];
+        let with = |args: &[&'static str]| [&on, args].concat();
+        assert_eq!(
+            json(&colima, &with(&["set", "--cpus", "4", "--disk", "70"]))
+                .await
+                .0,
+            0
+        );
+        assert_eq!(
+            code(&json(&colima, &with(&["set", "--disk", "50"])).await.1),
+            "invalid_size"
+        );
+        let output = run(&colima, &with(&["start", "--memory", "8"])).await;
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "other started\n");
+        let steps = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            steps.lines().collect::<Vec<_>>(),
+            [
+                "Checking the settings",
+                "Starting the virtual machine",
+                "Starting Docker",
+                "Connecting",
+            ],
+        );
+        let expected = ["start --profile other --cpus 4 --memory 8 --disk 70"];
+        assert_eq!(calls(&colima), expected);
+
+        // It runs now, so there is nothing to do, and the sizes no longer wait.
+        assert_eq!(json(&colima, &with(&["start"])).await.0, 0);
+        assert_eq!(calls(&colima), expected);
+        let (_, refused) = json(&colima, &with(&["start", "--cpus", "2"])).await;
+        assert_eq!(code(&refused), "still_running");
+    }
+
+    #[tokio::test]
+    async fn two_starts_at_once_run_colima_once() {
+        let (colima, _docker) = two_profiles();
+        colima.on("start", "sleep 1; sed 's/Stopped/Running/' \"$dir/list\" > \"$dir/new-list\"; mv \"$dir/new-list\" \"$dir/list\"");
+        let args = ["--profile", "other", "profile", "start"];
+        let (one, two) = tokio::join!(json(&colima, &args), json(&colima, &args));
+        assert_eq!(calls(&colima).len(), 1);
+        let mut codes = [one.0, two.0];
+        codes.sort_unstable();
+        assert_eq!(codes, [0, 6], "{one:?} {two:?}");
+    }
+
+    #[tokio::test]
+    async fn a_start_goes_on_when_the_program_ends() {
+        let (colima, _docker) = two_profiles();
+        colima.on(
+            "start",
+            "for n in 1 2 3 4 5; do echo line; sleep 0.2; done; echo end > \"$dir/ended\"",
+        );
+        let args = ["--profile", "other", "profile", "start"];
+        let mut first = command(&colima, &args).spawn().unwrap();
+        let wait = async {
+            while calls(&colima).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), wait)
+            .await
+            .unwrap();
+        first.kill().await.unwrap();
+        let (exit, busy) = json(&colima, &args).await;
+        assert_eq!((exit, code(&busy)), (6, "busy"), "{busy}");
+        let wait = async {
+            while !colima.home().join("ended").exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), wait)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_locked_disk_needs_a_force_stop() {
+        let (colima, _docker) = two_profiles();
+        colima.on(
+            "start",
+            r#"if [ ! -f "$dir/unlocked" ]; then
+              echo 'level=fatal msg="failed to run attach disk \"colima\", in use by instance `colima`"'
+              exit 1
+            fi
+            sed 's/Stopped/Running/' "$dir/list" > "$dir/list.new"; mv "$dir/list.new" "$dir/list""#,
+        );
+        colima.on(
+            "stop",
+            r#"case "$*" in *--force*) touch "$dir/unlocked" ;; esac"#,
+        );
+        let start = ["--profile", "other", "profile", "start"];
+        let (exit, locked) = json(&colima, &start).await;
+        assert_eq!((exit, code(&locked)), (3, "disk_locked"));
+        assert!(
+            locked["error"]["fix"]
+                .as_str()
+                .unwrap()
+                .contains("--force-stop")
+        );
+        assert_eq!(calls(&colima).len(), 1, "nothing is forced on its own");
+        let (exit, _) = json(&colima, &[&start[..], &["--force-stop"]].concat()).await;
+        assert_eq!(exit, 0);
+        assert_eq!(
+            calls(&colima)[1..],
+            ["stop --force --profile other", "start --profile other"]
+        );
+        // On a profile that runs, it stops nothing.
+        let (exit, _) = json(
+            &colima,
+            &["--profile", "work", "profile", "start", "--force-stop"],
+        )
+        .await;
+        assert_eq!((exit, calls(&colima).len()), (0, 3));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_failure_gives_colimas_last_error() {
+        let (colima, _docker) = two_profiles();
+        colima.on(
+            "start",
+            "echo 'level=info msg=new'; echo 'level=fatal msg=\"it broke\"' >&2; exit 1",
+        );
+        let (exit, failed) = json(&colima, &["--profile", "other", "profile", "start"]).await;
+        assert_eq!((exit, code(&failed)), (3, "colima_failed"));
+        assert_eq!(failed["error"]["cause"], "it broke");
+    }
+
+    #[tokio::test]
+    async fn stopping_a_profile_takes_two_steps() {
+        let (colima, docker) = two_profiles();
+        let stop = ["--profile", "work", "profile", "stop"];
+        let (exit, plan) = json(&colima, &stop).await;
+        assert_eq!((exit, code(&plan)), (4, "needs_confirmation"));
+        assert_eq!(plan["data"]["stops"].as_array().unwrap().len(), 3);
+        let token = plan["data"]["confirm"].as_str().unwrap().to_owned();
+        let confirm = |token: String| {
+            let args = [&stop[..], &["--confirm", &token]].concat();
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            args
+        };
+        docker.set(&[container("new", "running")]);
+        let args = confirm(token);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (exit, changed) = json(&colima, &args).await;
+        assert_eq!((exit, code(&changed)), (4, "plan_changed"));
+        assert!(calls(&colima).is_empty());
+        let args = confirm(changed["data"]["confirm"].as_str().unwrap().to_owned());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert_eq!(json(&colima, &args).await.0, 0);
+        assert_eq!(calls(&colima), ["stop --profile work"]);
+        assert_eq!(code(&json(&colima, &stop).await.1), "not_running");
+    }
+
+    #[tokio::test]
+    async fn restarts_with_new_sizes() {
+        let (colima, _docker) = two_profiles();
+        let restart = ["--profile", "work", "profile", "restart", "--cpus", "6"];
+        let plan = json(&colima, &restart).await.1;
+        let token = plan["data"]["confirm"].as_str().unwrap();
+        let (exit, done) = json(&colima, &[&restart[..], &["--confirm", token]].concat()).await;
+        assert_eq!(exit, 0, "{done}");
+        assert_eq!(
+            calls(&colima),
+            ["stop --profile work", "start --profile work --cpus 6"]
+        );
+    }
+
+    #[tokio::test]
+    async fn creates_a_profile_without_changing_the_context() {
+        let (colima, _docker) = two_profiles();
+        assert_eq!(
+            code(&json(&colima, &["profile", "create", "other"]).await.1),
+            "profile_exists"
+        );
+        assert_eq!(
+            code(&json(&colima, &["profile", "create", "A"]).await.1),
+            "invalid_name"
+        );
+        let (exit, made) = json(&colima, &["profile", "create", "new", "--cpus", "3"]).await;
+        assert_eq!((exit, made["profile"].as_str()), (0, Some("new")), "{made}");
+        let expected =
+            "start --profile new --cpus 3 --memory 4 --disk 60 --arch aarch64 --activate=false";
+        assert_eq!(calls(&colima), [expected]);
+    }
+
+    #[tokio::test]
+    async fn data_is_never_deleted_without_a_person() {
+        let (colima, _docker) = two_profiles();
+        let delete = ["--profile", "other", "profile", "delete"];
+        // Not on its own disk: keeping is not offered, and no token is given.
+        for args in [&delete[..], &[&delete[..], &["--delete-data"]].concat()] {
+            let (exit, refused) = json(&colima, args).await;
+            assert_eq!((exit, code(&refused)), (4, "name_needed"));
+            assert_eq!(refused["data"]["confirm"], Value::Null);
+        }
+        colima.file("_store/colima-other.json", r#"{"disk_formatted":true}"#);
+        colima.file(
+            ".config/colima/_store/colima-other.json",
+            r#"{"disk_formatted":true}"#,
+        );
+        let (exit, plan) = json(&colima, &delete).await;
+        assert_eq!((exit, code(&plan)), (4, "needs_confirmation"), "{plan}");
+        let token = plan["data"]["confirm"].as_str().unwrap();
+        let (exit, _) = json(&colima, &[&delete[..], &["--confirm", token]].concat()).await;
+        assert_eq!(exit, 0);
+        assert_eq!(calls(&colima), ["delete --profile other --force"]);
+        let last = json(&colima, &["--profile", "work", "profile", "delete"])
+            .await
+            .1;
+        assert_eq!(code(&last), "last_profile");
+    }
 }

@@ -10,7 +10,7 @@ use crate::{
     args::{Args, Command, WaitFor, Which},
     failure::Failure,
     output::{Output, Text},
-    view,
+    profile, view,
 };
 
 /// Two readings a second apart are enough. More only against a hang.
@@ -18,7 +18,11 @@ const STATS_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn run(args: &Args, output: &Output) -> io::Result<ExitCode> {
     // `profiles` is about all of them.
-    let profile = (!matches!(args.command, Command::Profiles)).then_some(args.profile.as_str());
+    let profile = match &args.command {
+        Command::Profiles => None,
+        Command::Profile(command) => Some(command.names().unwrap_or(&args.profile)),
+        _ => Some(args.profile.as_str()),
+    };
     let followed = match &args.command {
         Command::Logs {
             container,
@@ -46,7 +50,7 @@ pub(crate) async fn run(args: &Args, output: &Output) -> io::Result<ExitCode> {
 }
 
 /// The result of any command.
-trait Printable {
+pub(crate) trait Printable {
     fn print(&self, output: &Output, profile: Option<&str>) -> io::Result<ExitCode>;
 }
 
@@ -57,7 +61,7 @@ impl<T: Text> Printable for T {
 }
 
 /// A result with a failure next to it.
-struct Failed<T>(T, Failure);
+pub(crate) struct Failed<T>(pub(crate) T, pub(crate) Failure);
 
 impl<T: Text> Printable for Failed<T> {
     fn print(&self, output: &Output, profile: Option<&str>) -> io::Result<ExitCode> {
@@ -332,6 +336,7 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
         Command::Rm { which, confirm } => {
             remove(&engine, profile, which, confirm.as_deref(), output).await?
         }
+        Command::Profile(command) => profile::run(&engine, profile, command, output).await?,
         Command::Wait {
             container,
             goal,

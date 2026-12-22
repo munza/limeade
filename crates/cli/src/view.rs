@@ -768,3 +768,109 @@ impl Text for Plan {
         text
     }
 }
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ProfileDone {
+    #[serde(skip)]
+    profile: String,
+    done: &'static str,
+}
+
+impl ProfileDone {
+    pub(crate) fn new(profile: &str, done: &'static str) -> Self {
+        Self {
+            profile: profile.to_owned(),
+            done,
+        }
+    }
+}
+
+impl Text for ProfileDone {
+    fn text(&self, _: &Style) -> String {
+        format!("{} {}\n", self.profile, self.done)
+    }
+}
+
+/// What a stop, restart or delete of a profile would do.
+#[derive(Debug, Serialize)]
+pub(crate) struct ProfilePlan {
+    #[serde(skip)]
+    title: String,
+    /// The containers that it stops. `null` when they could not be read.
+    stops: Option<Vec<PlanItem>>,
+    /// Only for a delete of a running profile.
+    volumes: Option<usize>,
+    volumes_bytes: Option<u64>,
+    deletes_data: bool,
+    warnings: Vec<String>,
+    /// For `--confirm`. `null` when a person has to type the name.
+    confirm: Option<String>,
+}
+
+impl ProfilePlan {
+    pub(crate) fn new(
+        profile: &str,
+        change: &engine::ProfileChange,
+        plan: engine::ProfilePlan,
+    ) -> Self {
+        use engine::{Data, ProfileChange};
+        let deletes_data = matches!(change, ProfileChange::Delete(Data::Delete { .. }));
+        let title = match change {
+            ProfileChange::Stop => format!("To stop: {profile}"),
+            ProfileChange::Restart(_) => format!("To restart: {profile}"),
+            ProfileChange::Delete(_) => format!("To delete: {profile}"),
+        };
+        let mut warnings = Vec::new();
+        if plan.running.is_none() {
+            warnings.push("Its containers could not be read. Those that run will stop.".into());
+        }
+        if deletes_data {
+            warnings.push("All its images, containers and volumes are deleted for good.".into());
+            if plan.volumes.is_none() {
+                warnings.push("What is in it could not be read.".into());
+            }
+            if !plan.can_keep_data {
+                warnings.push("Its data is not on a disk of its own, so it cannot be kept.".into());
+            }
+        }
+        let stops = plan.running.map(|running| {
+            let items = running.into_iter().map(|item| PlanItem {
+                id: item.id,
+                name: item.name,
+            });
+            items.collect()
+        });
+        Self {
+            title,
+            stops,
+            volumes: plan.volumes.map(|volumes| volumes.count),
+            volumes_bytes: plan.volumes.and_then(|volumes| volumes.size),
+            deletes_data,
+            warnings,
+            confirm: (!deletes_data).then_some(plan.token),
+        }
+    }
+}
+
+impl Text for ProfilePlan {
+    fn text(&self, style: &Style) -> String {
+        let mut text = format!("{}\n", self.title);
+        if let Some(stops) = self.stops.as_ref().filter(|stops| !stops.is_empty()) {
+            text.push_str("Containers that stop:\n");
+            for item in stops {
+                text.push_str(&format!("  {}\n", item.name));
+            }
+        }
+        if let Some(count) = self.volumes {
+            text.push_str(&format!("Volumes: {count}\n"));
+        }
+        for warning in &self.warnings {
+            let label = style.paint(Color::Warn, "Warning:");
+            text.push_str(&format!("{label} {warning}\n"));
+        }
+        if let Some(token) = self.confirm.as_ref().filter(|_| !style.terminal) {
+            text.push_str(&format!("Token: {token}\n"));
+        }
+        text
+    }
+}

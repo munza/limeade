@@ -2,14 +2,14 @@
 
 use std::{
     collections::{BTreeSet, HashSet},
-    fmt::Write as _,
     time::Duration,
 };
 
 use futures_util::{Stream, StreamExt, stream};
-use sha2::{Digest, Sha256};
 
-use crate::{Client, Container, ContainerState, EngineError, ErrorCode, docker::DetailsCache};
+use crate::{
+    Client, Container, ContainerState, EngineError, ErrorCode, docker::DetailsCache, token::Token,
+};
 
 /// More at once makes Docker slower, not faster.
 const PARALLEL: usize = 4;
@@ -178,28 +178,14 @@ fn plan(
             .collect();
         items.push((container.into(), volumes));
     }
-    let mut hash = Sha256::new();
-    let mut add = |part: &str| {
-        // With the length, so that no two lists of parts look the same.
-        hash.update(part.len().to_le_bytes());
-        hash.update(part);
-    };
-    add("remove containers");
-    add(profile);
+    let mut token = Token::new("remove containers");
+    token.add(profile);
     for (target, volumes) in &items {
-        add(&target.id);
-        add(&volumes.len().to_string());
-        volumes.iter().for_each(|volume| add(volume));
+        token.add(&target.id);
+        token.add(&volumes.len().to_string());
+        volumes.iter().for_each(|volume| token.add(volume));
     }
-    let token = hash
-        .finalize()
-        .iter()
-        .take(8)
-        .fold(String::new(), |mut text, byte| {
-            // Writing to a string cannot fail.
-            let _written = write!(text, "{byte:02x}");
-            text
-        });
+    let token = token.finish();
     items.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name));
     let warnings = items
         .iter()

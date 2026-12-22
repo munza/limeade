@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 
+use crate::profile::ProfileCommand;
+
 /// See, check and change what runs in Colima.
 ///
 /// Containers are named by their name, by project/service, or by the start of their ID.
@@ -86,6 +88,9 @@ pub(crate) enum Command {
         #[arg(long, value_name = "TOKEN")]
         confirm: Option<String>,
     },
+    /// Start, stop, create or delete a whole profile
+    #[command(subcommand)]
+    Profile(ProfileCommand),
     /// Wait until a container is running, healthy or exited
     Wait {
         container: String,

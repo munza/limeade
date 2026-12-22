@@ -56,6 +56,19 @@ impl Failure {
         )
     }
 
+    /// Only a person can go on from here.
+    pub(crate) fn name_needed(profile: &str) -> Self {
+        Self::own(
+            "name_needed",
+            4,
+            "Nothing was deleted, because this deletes data".into(),
+            &format!(
+                "Ask the user to run this in a terminal: colimactl --profile {profile} profile \
+                 delete --delete-data"
+            ),
+        )
+    }
+
     pub(crate) fn plan_changed() -> Self {
         Self::own(
             "plan_changed",
@@ -69,11 +82,15 @@ impl Failure {
 impl From<EngineError> for Failure {
     fn from(error: EngineError) -> Self {
         let (code, exit) = codes(error.code);
+        let fix = match error.code {
+            ErrorCode::DiskLocked => Some("Run `profile start --force-stop`".to_owned()),
+            _ => error.fix,
+        };
         Self {
             code,
             message: error.message,
             cause: error.cause,
-            fix: error.fix,
+            fix,
             exit,
         }
     }
@@ -100,6 +117,17 @@ fn codes(code: ErrorCode) -> (&'static str, u8) {
         ErrorCode::StartFailed => ("start_failed", 1),
         ErrorCode::ExitedAtOnce => ("exited_at_once", 1),
         ErrorCode::ContainerStopped => ("container_stopped", 1),
+        ErrorCode::Busy => ("busy", 6),
+        ErrorCode::InvalidName => ("invalid_name", 1),
+        ErrorCode::InvalidSize => ("invalid_size", 1),
+        ErrorCode::ProfileExists => ("profile_exists", 1),
+        ErrorCode::LastProfile => ("last_profile", 1),
+        ErrorCode::NameNeeded => ("name_needed", 4),
+        ErrorCode::DiskLocked => ("disk_locked", 3),
+        ErrorCode::WrongRuntime => ("wrong_runtime", 3),
+        ErrorCode::NoSpace => ("no_space", 3),
+        ErrorCode::NoNetwork => ("no_network", 3),
+        ErrorCode::Internal => ("internal", 1),
     }
 }
 
@@ -130,6 +158,17 @@ mod tests {
             (E::StartFailed, "start_failed", 1),
             (E::ExitedAtOnce, "exited_at_once", 1),
             (E::ContainerStopped, "container_stopped", 1),
+            (E::Busy, "busy", 6),
+            (E::InvalidName, "invalid_name", 1),
+            (E::InvalidSize, "invalid_size", 1),
+            (E::ProfileExists, "profile_exists", 1),
+            (E::LastProfile, "last_profile", 1),
+            (E::NameNeeded, "name_needed", 4),
+            (E::DiskLocked, "disk_locked", 3),
+            (E::WrongRuntime, "wrong_runtime", 3),
+            (E::NoSpace, "no_space", 3),
+            (E::NoNetwork, "no_network", 3),
+            (E::Internal, "internal", 1),
         ];
         for (code, name, exit) in expected {
             assert_eq!(codes(code), (name, exit));

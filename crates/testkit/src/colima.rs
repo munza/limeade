@@ -13,9 +13,52 @@ if [ -f "$dir/fails" ]; then cat "$dir/fails" >&2; exit 1; fi
 case "$1" in
   list) [ ! -f "$dir/list" ] || cat "$dir/list" ;;
   status) cat "$dir/status" ;;
+  start|stop|delete)
+    echo "$*" >> "$dir/calls"
+    . "$dir/on-$1" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 "#;
+
+/// The lines that Colima 0.10.3 writes without a terminal.
+const START: &str = r#"
+say() { echo "time=\"2026-12-23T01:00:00+01:00\" level=info msg=\"$1\"$2" >&2; }
+say "starting colima"
+say "runtime: docker"
+say "starting ..." " context=vm"
+echo 'time="2026-12-23T01:00:01+01:00" level=info msg="Waiting for \"ssh\""'
+say "provisioning ..." " context=docker"
+say "starting ..." " context=docker"
+say done
+"#;
+const STOP: &str = r#"
+echo 'level=info msg="stopping colima"' >&2
+"#;
+const DELETE: &str = r#"
+case "$*" in *--force*) ;; *) sleep 30 ;; esac
+echo 'level=info msg="deleting colima"' >&2
+grep -v "\"name\":\"$3\"" "$dir/list" > "$dir/list.new"
+mv "$dir/list.new" "$dir/list"
+"#;
+
+fn set_state(state: &str) -> String {
+    format!(
+        r#"
+grep -q "\"name\":\"$3\"" "$dir/list" 2>/dev/null ||
+  echo "{{\"name\":\"$3\",\"status\":\"New\",\"runtime\":\"docker\"}}" >> "$dir/list"
+sed "/\"name\":\"$3\"/s/\"status\":\"[A-Za-z]*\"/\"status\":\"{state}\"/" "$dir/list" > "$dir/list.new"
+mv "$dir/list.new" "$dir/list"
+"#
+    )
+}
+
+fn line(name: &str, status: &str, runtime: &str) -> String {
+    let profile = json!({
+        "name": name, "status": status, "arch": "aarch64",
+        "cpus": 2, "memory": 2_147_483_648_u64, "disk": 64_424_509_440_u64, "runtime": runtime,
+    });
+    format!("{profile}\n")
+}
 
 /// A `colima` program that answers from files in its own temporary folder.
 #[derive(Debug)]
@@ -42,6 +85,10 @@ impl FakeColima {
         fs::set_permissions(fake.program(), fs::Permissions::from_mode(0o755)).unwrap();
         let status = json!({ "docker_socket": format!("unix://{}", fake.socket().display()) });
         fake.write("status", &status.to_string());
+        fake.on("start", &format!("{START}{}", set_state("Running")));
+        fake.on("stop", &format!("{STOP}{}", set_state("Stopped")));
+        // Without --force, the real one waits for an answer.
+        fake.on("delete", DELETE);
         fake
     }
 
@@ -58,6 +105,34 @@ impl FakeColima {
     #[must_use]
     pub fn socket(&self) -> PathBuf {
         self.dir.path().join("docker.sock")
+    }
+
+    /// What `start`, `stop` or `delete` does from now on, as a part of a shell script. `$3` is the
+    /// profile. Its folder is `$dir`.
+    pub fn on(&self, command: &str, script: &str) {
+        self.write(&format!("on-{command}"), script);
+    }
+
+    /// The arguments of each `start`, `stop` and `delete`.
+    #[must_use]
+    pub fn calls(&self) -> Vec<String> {
+        let calls = fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default();
+        calls.lines().map(str::to_owned).collect()
+    }
+
+    /// Writes a file in Colima's folder.
+    pub fn file(&self, path: &str, text: &str) {
+        let path = self.dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// Several profiles, each with its state.
+    pub fn profiles(&self, profiles: &[(&str, &str)]) {
+        let lines = profiles
+            .iter()
+            .map(|(name, status)| line(name, status, "docker"));
+        self.write("list", &lines.collect::<String>());
     }
 
     pub fn running(&self, profile: &str) {
@@ -78,11 +153,7 @@ impl FakeColima {
     }
 
     fn list(&self, name: &str, status: &str, runtime: &str) {
-        let profile = json!({
-            "name": name, "status": status, "arch": "aarch64",
-            "cpus": 2, "memory": 2_147_483_648_u64, "disk": 64_424_509_440_u64, "runtime": runtime,
-        });
-        self.write("list", &format!("{profile}\n"));
+        self.write("list", &line(name, status, runtime));
     }
 
     /// Through a rename, so that a running script never reads half a file.

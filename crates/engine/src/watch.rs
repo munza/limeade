@@ -142,6 +142,14 @@ pub(crate) async fn target(host: &Host, profile: &str) -> Result<Target, EngineE
     socket.map(Target::Socket)
 }
 
+pub(crate) fn missing(profile: &str) -> EngineError {
+    EngineError::new(
+        ErrorCode::NoSuchProfile,
+        format!("Colima has no profile named {profile}"),
+    )
+    .fix("List the profiles, or start Colima to create the default one")
+}
+
 fn empty(profile: &str, state: ProfileState) -> Snapshot {
     Snapshot {
         profile: profile.to_owned(),

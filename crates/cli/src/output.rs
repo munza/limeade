@@ -82,14 +82,16 @@ impl Output {
 
     /// Asks a yes or no question. Anything but yes is a no.
     pub(crate) fn ask(&self, about: &impl Text, question: &str) -> io::Result<bool> {
+        let answer = self.ask_text(about, &format!("{question} [y/N] "))?;
+        Ok(matches!(answer.to_lowercase().as_str(), "y" | "yes"))
+    }
+
+    pub(crate) fn ask_text(&self, about: &impl Text, question: &str) -> io::Result<String> {
         let text = about.text(&self.style());
-        write(
-            &mut io::stderr().lock(),
-            &format!("{text}{question} [y/N] "),
-        )?;
+        write(&mut io::stderr().lock(), &format!("{text}{question}"))?;
         let mut answer = String::new();
         io::stdin().read_line(&mut answer)?;
-        Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+        Ok(answer.trim().to_owned())
     }
 
     fn style(&self) -> Style {
