@@ -10,7 +10,11 @@ use std::{
 use tokio::{process::Command, sync::mpsc};
 
 use crate::{
-    Engine, EngineError, ErrorCode, Host, host::is_program, lock::Lock, plugins, run::Job,
+    Engine, EngineError, ErrorCode, Host,
+    host::is_program,
+    lock::Lock,
+    plugins,
+    run::{Cancel, Job},
 };
 
 /// macOS looks at a new program before it runs for the first time.
@@ -150,7 +154,7 @@ pub(crate) async fn check(host: &Host, timeout: Duration) -> Tools {
     }
 }
 
-async fn state(tool: Tool, host: &Host, timeout: Duration) -> ToolState {
+pub(crate) async fn state(tool: Tool, host: &Host, timeout: Duration) -> ToolState {
     match tool.program(host) {
         Some(program) => ask(tool, program, host, timeout).await,
         None => ToolState::Missing,
@@ -295,6 +299,8 @@ impl Install {
             env,
             lock: &self.lock,
             log: &self.log,
+            folder: None,
+            cancel: Cancel::default(),
         };
         let told = job
             .run(send, |line| vec![InstallProgress::Line(line)])

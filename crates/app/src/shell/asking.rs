@@ -1,6 +1,6 @@
 //! The questions before a profile is stopped, restarted or deleted.
 
-use engine::{Data, EngineError, ProfileChange, ProfileConfirmed, ProfilePlan, Sizes};
+use engine::{Data, EngineError, ProfileChange, ProfileConfirmed, ProfilePlan, Sizes, Target};
 use gpui_kit::{
     AnyElement, AppContext, Context, Entity, Focusable, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Subscription, Window,
@@ -347,22 +347,24 @@ fn stops(plan: &ProfilePlan, tokens: &Tokens) -> Vec<AnyElement> {
         1 => "This stops 1 running container:".to_owned(),
         count => format!("This stops {count} running containers:"),
     };
-    let names = running.iter().take(MOST_NAMES).map(|target| {
-        div()
-            .pl(px(10.))
-            .truncate()
-            .child(target.name.clone())
-            .into_any_element()
-    });
-    let more = running.len().saturating_sub(MOST_NAMES);
-    let more = (more > 0).then(|| div().pl(px(10.)).child(format!("and {more} more")));
-    std::iter::once(div().child(title).into_any_element())
-        .chain([div()
-            .text_color(tokens.ink2)
-            .children(names)
-            .children(more)
-            .into_any_element()])
-        .collect()
+    vec![
+        div().child(title).into_any_element(),
+        names(running, tokens),
+    ]
+}
+
+/// The first few, and how many more there are.
+pub(super) fn names(targets: &[Target], tokens: &Tokens) -> AnyElement {
+    let line = || div().pl(px(10.)).truncate();
+    let names = targets.iter().take(MOST_NAMES);
+    let names = names.map(|target| line().child(target.name.clone()));
+    let more = targets.len().saturating_sub(MOST_NAMES);
+    let more = (more > 0).then(|| line().child(format!("and {more} more")));
+    div()
+        .text_color(tokens.ink2)
+        .children(names)
+        .children(more)
+        .into_any_element()
 }
 
 fn what_goes(plan: &ProfilePlan) -> String {

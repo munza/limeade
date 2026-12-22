@@ -47,7 +47,7 @@ pub(crate) enum Command {
         #[arg(long)]
         problems: bool,
     },
-    /// List Compose projects with their worst status
+    /// List Compose projects with their worst status, also those that are down
     Projects,
     /// Show one container. Environment variables are shown by name only
     Inspect { container: String },
@@ -93,6 +93,20 @@ pub(crate) enum Command {
         #[arg(long, value_name = "TOKEN")]
         confirm: Option<String>,
     },
+    /// Create and start a Compose project, as its files say now
+    Up { project: String },
+    /// Remove the containers and networks of a Compose project. Its volumes and images stay
+    ///
+    /// Asks first. Without a terminal or with --json it changes nothing, and gives a token for
+    /// --confirm.
+    Down {
+        project: String,
+        /// Do what an earlier call showed, if it is still the same
+        #[arg(long, value_name = "TOKEN")]
+        confirm: Option<String>,
+    },
+    /// Take a project without containers off the list. Its files and volumes stay
+    Forget { project: String },
     /// List volumes, with what uses them and whether they can go
     Volumes {
         #[command(flatten)]

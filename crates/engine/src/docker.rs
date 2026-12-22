@@ -684,7 +684,7 @@ impl Problem {
 }
 
 /// Docker's message in plain words, for the cases people meet.
-fn known_cause(message: &str) -> (String, Option<&'static str>) {
+pub(crate) fn known_cause(message: &str) -> (String, Option<&'static str>) {
     let has = |part: &str| message.contains(part);
     if has("port is already allocated") || has("address already in use") {
         let cause = match port_in(message) {

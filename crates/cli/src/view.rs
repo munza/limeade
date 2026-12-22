@@ -330,11 +330,19 @@ struct Project {
     total: usize,
     looping: usize,
     unhealthy: usize,
+    /// What `up` needs and is not there.
+    missing_files: Vec<String>,
 }
 
 impl Projects {
-    pub(crate) fn new(projects: Vec<engine::Project>) -> Self {
+    pub(crate) fn new(projects: Vec<engine::Project>, known: &[engine::KnownProject]) -> Self {
+        let missing = |name: Option<&str>| {
+            let known = known.iter().find(|known| Some(known.name.as_str()) == name);
+            let files = known.into_iter().flat_map(|known| &known.missing);
+            files.map(|file| file.display().to_string()).collect()
+        };
         let projects = projects.into_iter().map(|project| Project {
+            missing_files: missing(project.name.as_deref()),
             name: project.name,
             parent: project.parent,
             ticket: project.ticket,
@@ -764,6 +772,39 @@ impl Text for Plan {
         }
         if let Some(token) = self.confirm.as_ref().filter(|_| !style.terminal) {
             text.push_str(&format!("Token: {token}\n"));
+        }
+        text
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct ProjectDone {
+    project: String,
+    /// `null` when it failed.
+    done: Option<&'static str>,
+    warnings: Vec<String>,
+}
+
+impl ProjectDone {
+    pub(crate) fn new(project: &str, done: Option<&'static str>, warnings: Vec<String>) -> Self {
+        Self {
+            project: project.to_owned(),
+            done,
+            warnings,
+        }
+    }
+}
+
+impl Text for ProjectDone {
+    fn text(&self, style: &Style) -> String {
+        let warning = style.paint(Color::Warn, "Warning:");
+        let mut text: String = self
+            .warnings
+            .iter()
+            .map(|text| format!("{warning} {text}\n"))
+            .collect();
+        if let Some(done) = self.done {
+            text.push_str(&format!("{} {done}\n", self.project));
         }
         text
     }

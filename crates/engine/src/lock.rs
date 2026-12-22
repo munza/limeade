@@ -17,8 +17,27 @@ pub(crate) struct Lock(File);
 impl Lock {
     /// Does not wait. `work` tells others what goes on, such as `start`.
     pub(crate) fn take(folder: &Path, profile: &str, work: &str) -> Result<Self, EngineError> {
+        Self::open(folder, &format!("profile-{profile}"), profile, work)
+    }
+
+    /// For the work on one Compose project. A project's name has no dot, so no two share a file.
+    pub(crate) fn project(
+        folder: &Path,
+        profile: &str,
+        project: &str,
+        work: &str,
+    ) -> Result<Self, EngineError> {
+        Self::open(
+            folder,
+            &format!("project-{profile}.{project}"),
+            project,
+            work,
+        )
+    }
+
+    fn open(folder: &Path, file: &str, of: &str, work: &str) -> Result<Self, EngineError> {
         let failed = |error: io::Error| {
-            EngineError::new(ErrorCode::Internal, "The profile could not be locked")
+            EngineError::new(ErrorCode::Internal, format!("{of} could not be locked"))
                 .cause(error.to_string())
                 .fix(format!("Check that {} can be written", folder.display()))
         };
@@ -28,7 +47,7 @@ impl Lock {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(folder.join(format!("profile-{profile}.lock")))
+            .open(folder.join(format!("{file}.lock")))
             .map_err(failed)?;
         match file.try_lock() {
             Ok(()) => {}
@@ -39,7 +58,7 @@ impl Lock {
                 let other = if known { other.trim() } else { "change" };
                 return Err(EngineError::new(
                     ErrorCode::Busy,
-                    format!("Another {other} of {profile} is still going on"),
+                    format!("Another {other} of {of} is still going on"),
                 )
                 .fix("Try again when it is done"));
             }

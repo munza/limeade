@@ -10,8 +10,8 @@ use crate::{
     actions::{
         self, CloseTab, CopyId, CopyLines, FilterLogs, FollowLogs, GoBack, GoForward,
         GoToContainers, GoToImages, GoToNetworks, GoToVolumes, NextTab, OpenLogs, OpenPort,
-        PreviousTab, Quit, Remove, Restart, Search, ShowPanes, ShowSettings, ShowShortcuts,
-        StartOrStop, Tick, ToggleSidebar,
+        OpenShell, PreviousTab, Quit, Remove, Restart, Search, ShowPanes, ShowSettings,
+        ShowShortcuts, StartOrStop, Tick, ToggleSidebar,
     },
     layout,
     nav::{Filter, Place},
@@ -28,6 +28,10 @@ pub(super) enum Run {
     CopyId(String),
     Port(u16),
     Project(Option<String>),
+    Shell(String),
+    Up(String),
+    Down(String),
+    Forget(String),
     Tick(ResourceKind, String),
     TickAll(ResourceKind, Owner, bool),
     Discard(ResourceKind, Vec<String>),
@@ -95,7 +99,7 @@ impl Shell {
         self.container(id)
     }
 
-    fn current_project(&self) -> Option<&Project> {
+    pub(super) fn current_project(&self) -> Option<&Project> {
         if !self.shows_containers() {
             return None;
         }
@@ -164,6 +168,9 @@ impl Shell {
         }
         if self.log_in_view() != Some(&container.id) {
             entries.push(entry("Open logs", Run::Tab(id())).key(|| Box::new(OpenLogs)));
+        }
+        if self.can_open_shell(container) {
+            entries.push(entry("Open shell", Run::Shell(id())).key(|| Box::new(OpenShell)));
         }
         for (index, port) in layout::open_ports(&container.ports).into_iter().enumerate() {
             let open = entry(format!("Open localhost:{port}"), Run::Port(port));
@@ -251,6 +258,17 @@ impl Shell {
                     let name = format!("{verb} {} {of}", ids.len());
                     entries.push(entry(name, Run::Act(action, ids)));
                 }
+            }
+        }
+        if let Some(name) = &project.name {
+            if self.can_go_up(project) {
+                entries.push(entry("Compose up", Run::Up(name.clone())));
+            }
+            if self.can_go_down(project) {
+                entries.push(entry("Compose down…", Run::Down(name.clone())));
+            }
+            if self.can_be_forgotten(project) {
+                entries.push(entry("Forget project", Run::Forget(name.clone())));
             }
         }
         let filter = Filter::project(project.name.as_deref());
@@ -382,6 +400,10 @@ impl Shell {
             Run::CopyId(id) => cx.write_to_clipboard(ClipboardItem::new_string(id)),
             Run::Port(port) => cx.open_url(&layout::url(port)),
             Run::Project(name) => self.go(Place::List(Filter::project(name.as_deref())), cx),
+            Run::Shell(id) => self.open_shell(&id, cx),
+            Run::Up(project) => self.compose_up(&project, cx),
+            Run::Down(project) => self.ask_down(&project, window, cx),
+            Run::Forget(project) => self.forget_project(&project, cx),
             Run::Tick(kind, id) => self.toggle_tick(kind, &id, cx),
             Run::TickAll(kind, owner, on) => self.tick_all(kind, &owner, on, cx),
             Run::Review(kind) => self.review(kind, cx),

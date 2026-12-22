@@ -12,7 +12,9 @@ mod common;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use colima_gui::{saved::Saved, settings::Settings, theme::Tokens};
-use engine::{Ended, ErrorCode, LogUpdate, ProfileState, Progress, Step, Tool};
+use engine::{
+    ComposeEnd, ComposeProgress, Ended, ErrorCode, LogUpdate, ProfileState, Progress, Step, Tool,
+};
 use gpui_kit::{
     HeadlessAppContext, WindowAppearance, px, size,
     test::{TestQueryExt, TestWindowExt},
@@ -31,7 +33,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 37] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 42] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -192,6 +194,41 @@ fn main() {
             ],
         ),
         (
+            "compose-up",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["shop", "Compose up", "output:"],
+        ),
+        (
+            "compose-failed",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["shop", "Compose up", "output:", "output-fail:"],
+        ),
+        (
+            "compose-narrow",
+            WindowAppearance::Dark,
+            900.,
+            false,
+            &["shop", "Compose up", "output:", "output-end:"],
+        ),
+        (
+            "compose-down",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["shop", "Compose down"],
+        ),
+        (
+            "project-down",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["old-shop"],
+        ),
+        (
             "volumes",
             WindowAppearance::Dark,
             1200.,
@@ -314,6 +351,11 @@ fn main() {
             ..Saved::default()
         };
         let fake = Fake::default();
+        let mut known = common::known_project("old-shop");
+        known.missing.clone_from(&known.compose.config_files);
+        if name == "project-down" {
+            fake.known.borrow_mut().push(known);
+        }
         *fake.tools.borrow_mut() = common::tools(missing, name != "setup-no-homebrew");
         let opening = cx.update(|cx| {
             if name.starts_with("large") {
@@ -343,6 +385,12 @@ fn main() {
         })
         .expect("the window is open");
         for label in clicks {
+            let composing = fake.composing.borrow().last().cloned();
+            if let Some((send, _)) = composing {
+                for progress in compose(label) {
+                    send.try_send(progress).expect("the window listens");
+                }
+            }
             let working = fake.working.borrow().last().cloned();
             if let Some(send) = working {
                 for progress in progress(label) {
@@ -353,7 +401,9 @@ fn main() {
             }
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                if let Some(key) = label.strip_prefix("key:") {
+                if label.starts_with("output") {
+                    // Sent above.
+                } else if let Some(key) = label.strip_prefix("key:") {
                     window.press(key, cx);
                 } else if let Some(text) = label.strip_prefix("type:") {
                     window.input(text, cx);
@@ -393,6 +443,30 @@ fn main() {
         picture
             .save(folder.join(format!("{name}.png")))
             .expect("the picture can be written");
+    }
+}
+
+fn compose(label: &str) -> Vec<ComposeProgress> {
+    let end = |result| {
+        let warning = "The \"API_KEY\" variable is not set. Defaulting to a blank string.";
+        ComposeProgress::Ended(ComposeEnd {
+            result,
+            warnings: vec![warning.into()],
+        })
+    };
+    match label {
+        "output:" => ["server", "db", "admin"]
+            .into_iter()
+            .flat_map(|name| ["Creating", "Created", "Starting"].map(|word| (name, word)))
+            .map(|(name, word)| ComposeProgress::Line(format!(" Container shop-{name}-1 {word}")))
+            .collect(),
+        "output-fail:" => vec![end(Err(common::error(
+            ErrorCode::StartFailed,
+            "shop-admin-1 did not start",
+            "Port 3000 is already in use",
+        )))],
+        "output-end:" => vec![end(Ok(()))],
+        _ => vec![],
     }
 }
 

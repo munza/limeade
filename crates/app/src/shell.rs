@@ -4,6 +4,7 @@ mod acting;
 mod asking;
 mod colima;
 mod commands;
+mod compose;
 mod containers;
 mod content;
 mod details;
@@ -43,6 +44,7 @@ use gpui_kit::{
 
 use acting::{Busy, Removal};
 use colima::ColimaPage;
+use compose::Compose;
 use details::{Loaded, Selected};
 use dialog::Dialog;
 use keyboard::Cursor;
@@ -59,9 +61,9 @@ use crate::{
     actions::{
         Activate, CloseTab, CopyId, CopyLines, Dismiss, FilterLogs, FollowLogs, GoBack, GoForward,
         GoToContainers, GoToImages, GoToNetworks, GoToTab, GoToVolumes, MoveDown, MoveLeft,
-        MoveRight, MoveUp, NextButton, NextTab, OpenLogs, OpenPort, PreviousButton, PreviousTab,
-        Remove, Restart, Search, ShowActions, ShowPanes, ShowSettings, ShowShortcuts, StartOrStop,
-        Tick, ToggleSidebar,
+        MoveRight, MoveUp, NextButton, NextTab, OpenLogs, OpenPort, OpenShell, PreviousButton,
+        PreviousTab, Remove, Restart, Search, ShowActions, ShowPanes, ShowSettings, ShowShortcuts,
+        StartOrStop, Tick, ToggleSidebar,
     },
     layout,
     list::{self, Item},
@@ -118,6 +120,7 @@ pub struct Shell {
     panes: BTreeMap<String, Panes>,
     usage: Usage,
     resources: Resources,
+    compose: Compose,
     cursor: Cursor,
     /// The place of the keys has to come into view with the next frame.
     reveal: Cell<bool>,
@@ -232,6 +235,7 @@ impl Shell {
             panes: BTreeMap::new(),
             usage: Usage::new(window.is_visible(), cx.background_executor().clone()),
             resources: Resources::default(),
+            compose: Compose::default(),
             cursor: Cursor::default(),
             reveal: Cell::new(false),
             sidebar_scroll: ScrollHandle::new(),
@@ -305,13 +309,15 @@ impl Shell {
             }
             self.forget_streams();
         }
-        self.projects = self.source.engine.projects(&self.snapshot.containers);
-        self.order.update(&self.projects);
+        self.sum_projects();
+        if self.is_connected() {
+            self.read_known(cx);
+        }
         self.settle();
         self.names = list::names(&self.snapshot.containers);
         // In any other state an empty list says nothing about what exists.
         if self.is_connected() {
-            for project in &self.projects {
+            for project in self.projects.iter().filter(|project| project.total > 0) {
                 if self.seen.insert(project.name.clone())
                     && project.status == ContainerStatus::Stopped
                 {
@@ -326,9 +332,13 @@ impl Shell {
             {
                 gone.push(selected.title);
             }
+            let count = gone.len();
+            gone.retain(|title| !self.was_taken_down(title));
+            if count > 0 {
+                self.save_soon(cx);
+            }
             if !gone.is_empty() {
                 self.notice = Some(format!("{} was removed", gone.join(", ")));
-                self.save_soon(cx);
             }
         }
         self.refresh(cx);
@@ -715,6 +725,9 @@ impl Render for Shell {
                 this.press(action, window, cx);
             }))
             .on_action(cx.listener(|this, action: &Remove, window, cx| {
+                this.press(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &OpenShell, window, cx| {
                 this.press(action, window, cx);
             }))
             .on_action(cx.listener(|this, action: &OpenPort, window, cx| {

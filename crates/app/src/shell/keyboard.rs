@@ -30,6 +30,7 @@ pub(super) enum Spot {
     Group(Owner),
     Resource(String),
     OpenTab,
+    OpenShell,
     ForceStop,
     Port(u16),
     ToProject,
@@ -121,6 +122,9 @@ impl Shell {
         let mut spots = Vec::new();
         if tab.is_none() {
             spots.push(Spot::OpenTab);
+        }
+        if self.can_open_shell(container) {
+            spots.push(Spot::OpenShell);
         }
         if self.can_force_stop(container) {
             spots.push(Spot::ForceStop);
@@ -317,12 +321,13 @@ impl Shell {
                 }
             }
             Spot::Variable(name) => self.reveal_variable(&name, cx),
-            Spot::OpenTab | Spot::ForceStop | Spot::Port(_) | Spot::ToProject => {
+            Spot::OpenTab | Spot::OpenShell | Spot::ForceStop | Spot::Port(_) | Spot::ToProject => {
                 let Some(container) = self.current().cloned() else {
                     return;
                 };
                 match spot {
                     Spot::OpenTab => self.open(&container, cx),
+                    Spot::OpenShell => self.open_shell(&container.id, cx),
                     Spot::ForceStop => self.act(engine::Action::Kill, &[container.id], cx),
                     Spot::Port(port) => cx.open_url(&layout::url(port)),
                     _ => self.go(

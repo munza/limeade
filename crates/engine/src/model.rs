@@ -1,5 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::{EngineError, ErrorCode};
@@ -137,9 +138,11 @@ pub enum MountKind {
 }
 
 /// Where a Compose project came from, read from the container's labels.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compose {
     pub config_files: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub working_dir: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub environment_files: Vec<PathBuf>,
 }

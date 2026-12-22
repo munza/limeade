@@ -25,7 +25,7 @@ gate:
     cargo deny check
     cargo machete
 
-# Tests that read the running Colima engine
+# Tests that read the running Colima engine. Not together with `live-write`: they compare lists
 live:
     cargo nextest run --workspace --locked --run-ignored only --no-tests=pass -E 'not binary(live_write)'
 

@@ -51,6 +51,27 @@ fn value(text: &str) -> Option<(String, &str)> {
     None
 }
 
+/// The text of a warning.
+pub(crate) fn warning(line: &str) -> Option<String> {
+    let line = Line::read(line)?;
+    (line.level == "warning").then_some(line.message)
+}
+
+/// Without the codes for colour and for moving about.
+pub(crate) fn plain(line: &str) -> String {
+    let mut plain = String::with_capacity(line.len());
+    let mut letters = line.chars();
+    while let Some(letter) = letters.next() {
+        if letter != '\x1b' {
+            plain.push(letter);
+        } else if letters.next() == Some('[') {
+            // The first letter ends it.
+            letters.find(|c| ('@'..='~').contains(c));
+        }
+    }
+    plain
+}
+
 /// The step that starts with this line. Other lines, also of newer versions, start none.
 pub(crate) fn step(line: &str) -> Option<Step> {
     let line = Line::read(line)?;

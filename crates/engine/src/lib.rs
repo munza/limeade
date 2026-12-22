@@ -6,6 +6,7 @@
 mod actions;
 mod client;
 mod colima;
+mod compose;
 mod config;
 mod disk;
 mod docker;
@@ -14,6 +15,7 @@ mod files;
 mod follow;
 mod group;
 mod host;
+mod known;
 mod lock;
 mod logs;
 mod looping;
@@ -26,6 +28,7 @@ mod resources;
 mod run;
 mod sizes;
 mod stats;
+mod store;
 mod terminal;
 mod token;
 mod tools;
@@ -44,12 +47,14 @@ use tokio::sync::mpsc;
 pub use actions::{Action, Confirmed, Outcome, Plan, Target};
 pub use client::{Client, ContainerDetails, Secret, Variable};
 pub use colima::Profile;
+pub use compose::{ComposeEnd, ComposeProgress, ComposeRun, DownConfirmed};
 pub use config::{Config, ConfigChange, ConfigValue, change_config};
 pub use disk::{DiskPart, DiskRow, DiskUse};
 pub use error::{EngineError, ErrorCode};
 pub use follow::{Ended, LogUpdate};
 pub use group::{Group, Project};
 pub use host::{Host, HostEnv};
+pub use known::KnownProject;
 pub use logs::{LogLine, LogRequest, LogStream, Logs};
 pub use model::{
     Compose, Container, ContainerState, Health, Loop, Mount, MountKind, Port, ProfileState,
@@ -61,6 +66,7 @@ pub use profile::{
 };
 pub use query::{ContainerStatus, find_container};
 pub use resources::{Owner, Resource, ResourceKind, ResourceStatus, find_resource};
+pub use run::Cancel;
 pub use sizes::Sizes;
 pub use stats::{Reading, Stats};
 pub use tools::{InstallProgress, InstallStep, Tool, ToolState, Tools};
@@ -281,6 +287,62 @@ impl Engine {
     /// Connects for a few reads. A profile that is not running is an error here.
     pub async fn connect(&self, profile: &str) -> Result<Client, EngineError> {
         Client::open(&self.host(), profile).await
+    }
+
+    /// The Compose projects of this profile that can be brought up, also those without containers.
+    /// Remembers the ones that these containers belong to, and forgets those of which nothing is
+    /// left: no container, no file and no volume. `containers` are all of the profile.
+    pub async fn known_projects(
+        &self,
+        client: &Client,
+        containers: &[Container],
+    ) -> Result<Vec<KnownProject>, EngineError> {
+        known::projects(&self.host().files, client, containers).await
+    }
+
+    /// Takes a project without containers off the list. Its files and volumes stay.
+    pub async fn forget_project(&self, client: &Client, project: &str) -> Result<(), EngineError> {
+        known::forget(&self.host().files, client, project).await
+    }
+
+    /// Creates and starts what a project's files ask for. The work goes on when the receiver is
+    /// dropped, and Compose finishes when this program ends. Needs a Tokio runtime.
+    pub async fn compose_up(
+        &self,
+        client: &Client,
+        project: &str,
+    ) -> Result<ComposeRun, EngineError> {
+        compose::up(&self.host(), client, project).await
+    }
+
+    /// The containers that a [`Engine::compose_down`] removes.
+    pub async fn plan_compose_down(
+        &self,
+        client: &Client,
+        project: &str,
+    ) -> Result<Plan, EngineError> {
+        compose::plan_down(client, project).await
+    }
+
+    /// Removes the containers and networks of a project, if the plan is still true. Volumes and
+    /// images always stay.
+    pub async fn compose_down(
+        &self,
+        client: &Client,
+        project: &str,
+        token: &str,
+    ) -> Result<DownConfirmed, EngineError> {
+        compose::down(&self.host(), client, project, token).await
+    }
+
+    /// Opens a shell of a running container in a terminal program, or in the default one.
+    pub async fn open_shell(
+        &self,
+        profile: &str,
+        container: &Target,
+        terminal: Option<&str>,
+    ) -> Result<(), EngineError> {
+        terminal::open(&self.host(), profile, container, terminal).await
     }
 
     /// All volumes, images or networks, sorted by name.

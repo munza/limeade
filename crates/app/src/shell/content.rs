@@ -1,4 +1,4 @@
-use engine::{Engine, ProfileState, Sizes};
+use engine::{Engine, ProfileState, Project, Sizes};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, accesskit::Role, base::TestSupportExt,
@@ -154,6 +154,20 @@ impl Shell {
             return message(title, text, vec![], &tokens);
         }
         if self.nav.open().filter != Filter::All {
+            let down = |project: &&Project| self.can_be_forgotten(project);
+            let project = self.current_project().filter(down);
+            if let Some(project) = project {
+                return message(
+                    format!("{} is down", crate::tree::label(project)),
+                    if self.can_go_up(project) {
+                        "Its volumes are kept. Compose up creates its containers again.".into()
+                    } else {
+                        "Its volumes are kept.".into()
+                    },
+                    vec![],
+                    &tokens,
+                );
+            }
             return message(
                 "No containers in this project".into(),
                 String::new(),
@@ -226,6 +240,7 @@ impl Shell {
                     .flex_col()
                     .gap(px(8.))
                     .children(self.render_project_panel(cx))
+                    .children(self.render_output(cx))
                     .children(self.render_review(cx))
                     .child(if self.items.is_empty() {
                         self.render_empty(cx)

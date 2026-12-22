@@ -166,10 +166,10 @@ impl Shell {
                         .flex_none()
                         .flex()
                         .items_center()
-                        .justify_between()
                         .pl(px(12.))
                         .pr(px(6.))
                         .py(px(4.))
+                        .gap(px(14.))
                         .child(
                             tight_ring(
                                 link("open-tab", "Open logs", cx),
@@ -184,11 +184,31 @@ impl Shell {
                                 },
                             )),
                         )
+                        .children(self.render_shell_link(container, cx))
+                        .child(div().flex_1())
                         .child(self.row_tools(container, cx)),
                 )
                 .child(self.render_fields(container, cx))
                 .into_any_element(),
         )
+    }
+
+    /// There is none for a container that does not run.
+    pub(super) fn render_shell_link(
+        &self,
+        container: &Container,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Control> {
+        let tokens = Tokens::of(cx);
+        let id = container.id.clone();
+        self.can_open_shell(container).then(|| {
+            tight_ring(
+                link("open-shell", "Open shell", cx),
+                self.cursor.is_at(&Spot::OpenShell),
+                &tokens,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.open_shell(&id, cx)))
+        })
     }
 
     /// Everything about one container, in the details and in its tab.

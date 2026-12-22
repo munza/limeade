@@ -8,6 +8,11 @@ pub enum ErrorCode {
     /// It is there and does not work.
     ToolFailed,
     InstallFailed,
+    ComposeFailed,
+    /// The user stopped it.
+    Cancelled,
+    /// A file that the work needs is not there.
+    FileMissing,
     LimaMissing,
     ColimaFailed,
     NoSuchProfile,

@@ -4,10 +4,10 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, future::Future, io, path::PathBuf, pin::Pin};
 
 use engine::{
-    Action, Client, Confirmed, ContainerDetails, DiskUse, Engine, EngineError, InstallProgress,
-    LogUpdate, NewProfile, Outcome, Plan, ProfileChange, ProfileConfirmed, ProfileInfo,
-    ProfileOverview, ProfilePlan, Progress, Reading, Resource, ResourceKind, Sizes, Snapshot,
-    Target, Tools, Watch,
+    Action, Client, ComposeRun, Confirmed, Container, ContainerDetails, DiskUse, DownConfirmed,
+    Engine, EngineError, InstallProgress, KnownProject, LogUpdate, NewProfile, Outcome, Plan,
+    ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview, ProfilePlan, Progress, Reading,
+    Resource, ResourceKind, Sizes, Snapshot, Target, Tools, Watch,
 };
 use futures_util::StreamExt;
 use tokio::{
@@ -66,6 +66,14 @@ pub trait Backend {
     fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()>;
     fn tools(&self) -> Answer<Tools>;
     fn terminals(&self) -> Answer<Vec<String>>;
+    /// The projects that can be brought up. Remembers those of `containers`, which are all.
+    fn known_projects(&self, containers: Vec<Container>) -> Answer<Vec<KnownProject>>;
+    fn forget_project(&self, project: &str) -> Answer<()>;
+    fn compose_up(&self, project: &str) -> Answer<ComposeRun>;
+    fn plan_down(&self, project: &str) -> Answer<Plan>;
+    fn compose_down(&self, project: &str, token: String) -> Answer<DownConfirmed>;
+    /// `terminal` is the name of the program, or `None` for the default one.
+    fn open_shell(&self, profile: &str, container: Target, terminal: Option<String>) -> Answer<()>;
     fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>>;
     fn use_folder(&self, folder: PathBuf) -> Answer<Tools>;
 }
@@ -299,6 +307,40 @@ impl Backend for Live {
     fn terminals(&self) -> Answer<Vec<String>> {
         let engine = self.engine.clone();
         self.answer(async move { Ok(engine.terminals()) })
+    }
+
+    fn known_projects(&self, containers: Vec<Container>) -> Answer<Vec<KnownProject>> {
+        let engine = self.engine.clone();
+        self.ask(async move |client: Client| engine.known_projects(&client, &containers).await)
+    }
+
+    fn forget_project(&self, project: &str) -> Answer<()> {
+        let (engine, project) = (self.engine.clone(), project.to_owned());
+        self.ask(async move |client: Client| engine.forget_project(&client, &project).await)
+    }
+
+    fn compose_up(&self, project: &str) -> Answer<ComposeRun> {
+        let (engine, project) = (self.engine.clone(), project.to_owned());
+        self.ask(async move |client: Client| engine.compose_up(&client, &project).await)
+    }
+
+    fn plan_down(&self, project: &str) -> Answer<Plan> {
+        let (engine, project) = (self.engine.clone(), project.to_owned());
+        self.ask(async move |client: Client| engine.plan_compose_down(&client, &project).await)
+    }
+
+    fn compose_down(&self, project: &str, token: String) -> Answer<DownConfirmed> {
+        let (engine, project) = (self.engine.clone(), project.to_owned());
+        self.ask(async move |client: Client| engine.compose_down(&client, &project, &token).await)
+    }
+
+    fn open_shell(&self, profile: &str, container: Target, terminal: Option<String>) -> Answer<()> {
+        let (engine, profile) = (self.engine.clone(), profile.to_owned());
+        self.answer(async move {
+            engine
+                .open_shell(&profile, &container, terminal.as_deref())
+                .await
+        })
     }
 
     fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>> {

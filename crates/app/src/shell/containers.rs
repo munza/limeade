@@ -315,18 +315,18 @@ impl Shell {
             .iter()
             .filter(|c| c.project == project.name)
             .collect();
-        let mut state = vec![format!("{} of {} running", project.running, project.total)];
+        let mut state = vec![match project.total {
+            0 => "No containers".to_owned(),
+            total => format!("{} of {total} running", project.running),
+        }];
         if project.looping > 0 {
             state.push(format!("{} looping", project.looping));
         }
         if project.unhealthy > 0 {
             state.push(format!("{} unhealthy", project.unhealthy));
         }
-        let file = containers
-            .iter()
-            .filter_map(|container| container.compose.as_ref()?.config_files.first())
-            .next()
-            .map(|file| self.short_path(file));
+        let file = self.compose_file(project);
+        let missing = file.as_ref().and_then(|(_, missing)| missing.clone());
         let field = |label: &'static str| {
             div().flex().gap(px(10.)).child(
                 div()
@@ -370,6 +370,7 @@ impl Shell {
                                 .child(tree::label(project).to_owned()),
                         )
                         .child(div().flex_1())
+                        .children(self.compose_buttons(project, cx))
                         .child(self.project_tools(project, cx)),
                 )
                 .child(field("Status").child(state.join(", ")))
@@ -377,7 +378,7 @@ impl Shell {
                     self.usage_of(containers.iter().copied())
                         .map(|(cpu, memory)| field("Uses").child(format!("{cpu} CPU, {memory}"))),
                 )
-                .children(file.map(|file| {
+                .children(file.map(|(file, _)| {
                     field("Compose file").child(
                         div()
                             .min_w_0()
@@ -387,6 +388,7 @@ impl Shell {
                             .child(file),
                     )
                 }))
+                .children(missing.map(|missing| div().text_color(tokens.bad).child(missing)))
                 .children(parent)
                 .child(self.render_section_links(project, cx)),
         )

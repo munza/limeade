@@ -132,7 +132,9 @@ impl Shell {
             )
         });
         let details = panes.shows(Pane::Details).then(|| {
-            self.frame(container, Pane::Details, None, cx)
+            let shell = self.render_shell_link(container, cx);
+            let shell = shell.map(|shell| shell.mr(px(8.)).into_any_element());
+            self.frame(container, Pane::Details, shell, cx)
                 .child(self.render_fields(container, cx))
         });
         if logs.is_none() && stats.is_none() && details.is_none() {

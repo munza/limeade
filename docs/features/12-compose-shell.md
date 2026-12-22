@@ -53,3 +53,19 @@ No container carries the project's labels any more, so the engine remembers them
 - Live test with a labelled throwaway project: up, down, up. Its named volume keeps its data.
 - With `DOCKER_HOST` and `DOCKER_CONTEXT` set to something else in the environment, the command still reaches the selected profile.
 - A port conflict ends with the container's name in the summary.
+
+## As built
+
+- Checked with Compose 5.8.1 on 2026-12-23: `down` without a file removes every container and network of the project, by its labels, and leaves its volumes.
+- `engine/src/compose.rs` has `up` and `down`, `known.rs` has `projects.toml`, `terminal.rs` opens shells. `store.rs` writes both of our own TOML files. In `app`, all of it is in `shell/compose.rs`.
+- Every `COMPOSE_…`, `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_TLS_…` variable of the terminal is left out, so the CLI and the app do the same. `down` runs in `/`, because Compose would use a file that it finds in or above its own folder.
+- **Limit:** labels do not say which Compose `profiles` were on. After Down, Up starts only the services without a profile.
+- **Limit:** a project that came from standard input or a registry has no file to go back to, so Up is off.
+- When containers name different files, those of the last one that started count.
+- A project is remembered when the app shows it, and by `ps`, `projects`, `inspect`, `up`, `down`, `rm` and the commands that start and stop.
+- Only "variable is not set" is shown as a warning. Others are in the output.
+- Compose writes to a file in `logs/`, so that it survives the app. The file is removed when Compose ends.
+- An up or down that starts from `⌘K` or a tab goes to the project, where its output is. If it fails while the user is elsewhere, a message says so. A successful one folds its output.
+- Another program that works on the project is seen only when pressing a button: it says "Another up of shop is still going on".
+- **Shell:** the script waits for Return if Docker could not start a shell, because some terminals close at once. iTerm and Terminal open the script; the others get it as an argument of a new instance, and only that form of their command line was tested, not each terminal.
+- `colimactl up`: `⌃C` cancels, as **Cancel** does. If it fails, `data.done` is `null` and `data.warnings` is still there. `projects` also lists those that are down, and has `missing_files`.

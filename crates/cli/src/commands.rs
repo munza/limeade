@@ -8,6 +8,7 @@ use futures_util::StreamExt;
 
 use crate::{
     args::{Args, Command, WaitFor, Which},
+    compose,
     failure::Failure,
     output::{Output, Text},
     profile, resources, tools, view,
@@ -100,6 +101,14 @@ pub(crate) fn outcomes(done: &'static str, outcomes: Vec<Outcome>) -> Box<dyn Pr
     }
 }
 
+/// All containers. Also remembers their projects, for an `up` after they are gone.
+async fn containers(engine: &Engine, client: &Client) -> Result<Vec<Container>, EngineError> {
+    let containers = client.containers().await?;
+    // `projects` and `up` say what is wrong with that list. Here it is not what was asked.
+    drop(engine.known_projects(client, &containers).await);
+    Ok(containers)
+}
+
 async fn act(
     engine: &Engine,
     profile: &str,
@@ -107,7 +116,7 @@ async fn act(
     which: &Which,
 ) -> Result<Box<dyn Printable>, EngineError> {
     let client = engine.connect(profile).await?;
-    let containers = client.containers().await?;
+    let containers = containers(engine, &client).await?;
     let targets = pick(&containers, which, |container| action.applies_to(container))?;
     let targets = targets.into_iter().map(Target::from).collect();
     let done = client.act(action, targets).collect().await;
@@ -122,7 +131,7 @@ async fn remove(
     output: &Output,
 ) -> Result<Box<dyn Printable>, EngineError> {
     let client = engine.connect(profile).await?;
-    let containers = client.containers().await?;
+    let containers = containers(engine, &client).await?;
     let picked = pick(&containers, which, |container| !container.is_up())?;
     let ids: Vec<String> = picked
         .into_iter()
@@ -278,7 +287,8 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
         }
         Command::Profiles => Box::new(view::Profiles::from(engine.profiles().await?)),
         Command::Ps { project, problems } => {
-            let mut containers = engine.connect(profile).await?.containers().await?;
+            let client = engine.connect(profile).await?;
+            let mut containers = containers(&engine, &client).await?;
             let projects = engine.projects(&containers);
             containers.retain(|container| {
                 project
@@ -289,8 +299,12 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
             Box::new(view::Containers::new(&containers, &projects))
         }
         Command::Projects => {
-            let containers = engine.connect(profile).await?.containers().await?;
-            Box::new(view::Projects::new(engine.projects(&containers)))
+            let client = engine.connect(profile).await?;
+            let containers = client.containers().await?;
+            let known = engine.known_projects(&client, &containers).await?;
+            let names = known.iter().map(|project| Some(project.name.as_str()));
+            let projects = engine.projects_with(&containers, names);
+            Box::new(view::Projects::new(projects, &known))
         }
         Command::Inspect { container } => {
             let client = engine.connect(profile).await?;
@@ -336,6 +350,11 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
         Command::Rm { which, confirm } => {
             remove(&engine, profile, which, confirm.as_deref(), output).await?
         }
+        Command::Up { project } => compose::up(&engine, profile, project).await?,
+        Command::Down { project, confirm } => {
+            compose::down(&engine, profile, project, confirm.as_deref(), output).await?
+        }
+        Command::Forget { project } => compose::forget(&engine, profile, project).await?,
         Command::Tools { command } => tools::run(&engine, command.as_ref(), output).await?,
         Command::Volumes { args: of, sizes } => {
             let kind = ResourceKind::Volume;

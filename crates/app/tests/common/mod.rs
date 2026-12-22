@@ -16,8 +16,9 @@ use colima_gui::{
     source::{Answer, Backend, Source},
 };
 use engine::{
-    Action, Config, Confirmed, Container, ContainerDetails, ContainerState, DiskPart, DiskRow,
-    DiskUse, Engine, EngineError, ErrorCode, Group, Health, HostEnv, InstallProgress, LogLine,
+    Action, Cancel, Compose, ComposeProgress, ComposeRun, Config, Confirmed, Container,
+    ContainerDetails, ContainerState, DiskPart, DiskRow, DiskUse, DownConfirmed, Engine,
+    EngineError, ErrorCode, Group, Health, HostEnv, InstallProgress, KnownProject, LogLine,
     LogStream, LogUpdate, Loop, Mount, MountKind, NewProfile, Outcome, Owner, Plan, Port, Profile,
     ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview, ProfilePlan, ProfileState,
     Progress, Reading, Resource, ResourceKind, ResourceStatus, Secret, Sizes, Snapshot, Stats,
@@ -209,6 +210,8 @@ type StatsSender = (Vec<String>, mpsc::Sender<Reading>);
 type LogSender = mpsc::Sender<Result<LogUpdate, EngineError>>;
 /// A profile that the window went to, and what tells the window about it.
 type Switched = (String, watch::Sender<Snapshot>);
+/// Where the output goes, and whether the window wants it to stop.
+type Composing = (mpsc::Sender<ComposeProgress>, Cancel);
 type Acting = (Vec<Target>, mpsc::Sender<Outcome>);
 
 /// Takes the engine's place: notes what is asked, and answers when the test says so.
@@ -236,6 +239,12 @@ pub(crate) struct Fake {
     pub(crate) counted: Rc<Cell<usize>>,
     /// How often the volumes were listed.
     pub(crate) listed: Rc<Cell<usize>>,
+    /// The projects with a file. All that have containers, at first.
+    pub(crate) known: Rc<RefCell<Vec<KnownProject>>>,
+    /// Compose projects that go up or down.
+    pub(crate) composing: Rc<RefCell<Vec<Composing>>>,
+    /// Why Compose cannot start.
+    pub(crate) no_compose: Rc<RefCell<Option<EngineError>>>,
 }
 
 impl Default for Fake {
@@ -259,7 +268,31 @@ impl Default for Fake {
             resources: Rc::new(RefCell::new(resources())),
             counted: Rc::default(),
             listed: Rc::default(),
+            known: Rc::new(RefCell::new(known())),
+            composing: Rc::default(),
+            no_compose: Rc::default(),
         }
+    }
+}
+
+fn known() -> Vec<KnownProject> {
+    let names: std::collections::BTreeSet<_> = containers()
+        .into_iter()
+        .filter_map(|one| one.project)
+        .collect();
+    names.iter().map(|name| known_project(name)).collect()
+}
+
+pub(crate) fn known_project(name: &str) -> KnownProject {
+    let folder = format!("/code/{name}");
+    KnownProject {
+        name: name.to_owned(),
+        compose: Compose {
+            config_files: vec![format!("{folder}/compose.yaml").into()],
+            working_dir: Some(folder.into()),
+            environment_files: vec![],
+        },
+        missing: vec![],
     }
 }
 
@@ -504,6 +537,44 @@ impl Backend for Fake {
         Box::pin(ready(Ok(vec!["Terminal".into(), "Ghostty".into()])))
     }
 
+    fn known_projects(&self, _: Vec<Container>) -> Answer<Vec<KnownProject>> {
+        Box::pin(ready(Ok(self.known.borrow().clone())))
+    }
+
+    fn forget_project(&self, project: &str) -> Answer<()> {
+        self.note(format!("forget {project}"));
+        self.known
+            .borrow_mut()
+            .retain(|known| known.name != project);
+        Box::pin(ready(Ok(())))
+    }
+
+    fn compose_up(&self, project: &str) -> Answer<ComposeRun> {
+        self.note(format!("up {project}"));
+        let failed = self.no_compose.borrow().clone();
+        Box::pin(ready(failed.map_or_else(|| Ok(self.composed()), Err)))
+    }
+
+    fn plan_down(&self, project: &str) -> Answer<Plan> {
+        Box::pin(ready(Ok(self.down_plan(project))))
+    }
+
+    fn compose_down(&self, project: &str, token: String) -> Answer<DownConfirmed> {
+        self.note(format!("down {project}"));
+        let plan = self.down_plan(project);
+        Box::pin(ready(Ok(if plan.token == token {
+            DownConfirmed::Started(self.composed())
+        } else {
+            DownConfirmed::Changed(plan)
+        })))
+    }
+
+    fn open_shell(&self, profile: &str, container: Target, terminal: Option<String>) -> Answer<()> {
+        self.note(format!("shell {profile} {} {terminal:?}", container.name));
+        let failed = self.no_compose.borrow().clone();
+        Box::pin(ready(failed.map_or(Ok(()), Err)))
+    }
+
     fn install_tools(&self) -> Answer<mpsc::Receiver<InstallProgress>> {
         self.note("install".into());
         let (send, receive) = mpsc::channel(64);
@@ -560,6 +631,25 @@ impl Fake {
         let (send, receive) = mpsc::channel(64);
         self.working.borrow_mut().push(send);
         receive
+    }
+
+    fn composed(&self) -> ComposeRun {
+        let (send, progress) = mpsc::channel(64);
+        let cancel = Cancel::default();
+        self.composing.borrow_mut().push((send, cancel.clone()));
+        ComposeRun { progress, cancel }
+    }
+
+    fn down_plan(&self, project: &str) -> Plan {
+        let inside = containers().into_iter();
+        let inside = inside.filter(|one| one.project.as_deref() == Some(project));
+        let names: Vec<_> = inside.map(|one| one.name).collect();
+        let mut plan = self.plan(names);
+        plan.warnings = vec![format!(
+            "{project}-db-1 keeps data in an unnamed volume. The volume stays, but the container \
+             will start empty next time."
+        )];
+        plan
     }
 
     fn profile_plan(&self, change: &ProfileChange) -> ProfilePlan {

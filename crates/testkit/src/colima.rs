@@ -43,6 +43,13 @@ grep -v "\"name\":\"$3\"" "$dir/list" > "$dir/list.new"
 mv "$dir/list.new" "$dir/list"
 "#;
 
+const DOCKER: &str = r#"#!/bin/sh
+dir="${0%/*}"
+if [ "$*" = "compose version" ]; then echo "Docker Compose version v5.8.1"; exit; fi
+echo "$PWD|$DOCKER_HOST|$DOCKER_CONTEXT|$COMPOSE_FILE|$*" >> "$dir/composed"
+. "$dir/on-compose"
+"#;
+
 fn set_state(state: &str) -> String {
     format!(
         r#"
@@ -119,6 +126,25 @@ impl FakeColima {
     #[must_use]
     pub fn calls(&self) -> Vec<String> {
         let calls = fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default();
+        calls.lines().map(str::to_owned).collect()
+    }
+
+    /// Adds a `docker` with Compose, in the same folder. An `up` or `down` runs this part of a shell
+    /// script. Its folder is `$dir`.
+    pub fn compose(&self, script: &str) {
+        let program = self.dir.path().join("docker");
+        if !program.exists() {
+            fs::write(&program, DOCKER).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        self.write("on-compose", script);
+    }
+
+    /// Each `up` and `down`: its folder, `DOCKER_HOST`, `DOCKER_CONTEXT`, `COMPOSE_FILE`, and then
+    /// the arguments.
+    #[must_use]
+    pub fn composed(&self) -> Vec<String> {
+        let calls = fs::read_to_string(self.dir.path().join("composed")).unwrap_or_default();
         calls.lines().map(str::to_owned).collect()
     }
 

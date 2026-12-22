@@ -14,9 +14,9 @@ mod window {
         theme::Tokens,
     };
     use engine::{
-        Container, ContainerState, Ended, EngineError, ErrorCode, InstallProgress, InstallStep,
-        LogUpdate, Outcome, ProfileState, Progress, ResourceKind, ResourceStatus, Sizes, Snapshot,
-        Step, Tool,
+        ComposeEnd, ComposeProgress, Container, ContainerState, Ended, EngineError, ErrorCode,
+        InstallProgress, InstallStep, LogUpdate, Outcome, ProfileState, Progress, ResourceKind,
+        ResourceStatus, Sizes, Snapshot, Step, Tool,
     };
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, point, px, size,
@@ -1042,12 +1042,165 @@ mod window {
             app.press(key);
         }
         assert!(app.shows("Details of shop-server-1"));
-        // Open logs, the image, the port, the project, the volume, the network, then the variables.
-        for _ in 0..6 {
+        // Open logs, the shell, the image, the port, the project, the volume, the network, then the variables.
+        for _ in 0..7 {
             app.press("down");
         }
         app.press("enter");
         assert!(app.shows("Hide PASSWORD"));
+    }
+
+    fn output(app: &mut Opened<'_>, progress: Vec<ComposeProgress>) {
+        let (send, _) = app.fake.composing.borrow().last().cloned().unwrap();
+        for one in progress {
+            send.try_send(one).unwrap();
+        }
+        app.cx.run_until_parked();
+    }
+
+    fn ended(result: Result<(), EngineError>) -> ComposeProgress {
+        ComposeProgress::Ended(ComposeEnd {
+            result,
+            warnings: vec![],
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_project_comes_up_with_its_output(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("archive");
+        app.click("Compose up");
+        app.click("Compose up");
+        assert_eq!(app.asked(), ["up archive"], "once");
+        assert!(app.shows("Bringing archive up"));
+        assert!(!app.shows("Close output"), "it goes on");
+        output(
+            &mut app,
+            vec![ComposeProgress::Line(" Container a Started".into())],
+        );
+        assert!(app.shows("Log"));
+        app.click("Copy output");
+        assert_eq!(app.copied().as_deref(), Some(" Container a Started"));
+
+        // It stays, also after going elsewhere.
+        app.click("blog");
+        assert!(!app.shows("Bringing archive up"));
+        app.click("archive");
+        output(&mut app, vec![ended(Ok(()))]);
+        assert!(app.shows("archive is up"));
+        assert!(!app.shows("Log"), "nothing in it matters any more");
+        app.click("Show output");
+        assert!(app.shows("Log"));
+        app.click("Close output");
+        assert!(!app.shows("archive is up"));
+
+        app.click("Compose up");
+        app.click("blog");
+        let port = error(
+            ErrorCode::StartFailed,
+            "archive-web-1 did not start",
+            "Port 80",
+        );
+        output(&mut app, vec![ended(Err(port))]);
+        assert!(app.shows("archive: Compose up did not work. Open the project to see why"));
+        app.click("archive");
+        assert!(app.shows("archive-web-1 did not start"));
+    }
+
+    #[gpui_kit::test]
+    fn an_up_can_be_cancelled(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("archive");
+        app.click("Compose up");
+        let (_, cancel) = app.fake.composing.borrow()[0].clone();
+        assert!(!cancel.is_asked());
+        app.click("Cancel");
+        assert!(cancel.is_asked() && app.shows("Stopping…"));
+        let stopped = error(ErrorCode::Cancelled, "archive up was cancelled", "");
+        output(&mut app, vec![ended(Err(stopped))]);
+        assert!(app.shows("archive up was cancelled"));
+    }
+
+    #[gpui_kit::test]
+    fn a_project_that_is_down_stays_until_it_is_forgotten(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("blog-web-1");
+        app.click("All projects");
+        app.press("escape");
+        app.click("blog");
+        app.click("Compose down");
+        assert!(app.shows("Take blog down?"));
+        app.press("escape");
+        assert!(!app.shows("Take blog down?") && app.asked().is_empty());
+
+        app.click("Compose down");
+        "new".clone_into(&mut app.fake.token.borrow_mut());
+        app.click("Take blog down");
+        assert!(app.shows("Take blog down?"), "it changed, so it asks again");
+        app.click("Take blog down");
+        assert_eq!(app.asked(), ["down blog", "down blog"]);
+        assert!(app.shows("Taking blog down") && !app.shows("Take blog down?"));
+
+        let mut left = containers();
+        left.retain(|one| one.project.as_deref() != Some("blog"));
+        app.show(left);
+        output(&mut app, vec![ended(Ok(()))]);
+        assert!(app.shows("blog is down"));
+        assert!(!app.shows("blog / web was removed"), "that was asked for");
+        assert_eq!(app.here(), project("blog"));
+        assert!(!app.shows("Compose down") && app.shows("Compose up"));
+        app.click("Forget project");
+        assert_eq!(app.here(), Place::List(Filter::All));
+        assert!(!app.shows("blog"));
+        assert_eq!(app.asked().last().unwrap(), "forget blog");
+    }
+
+    #[gpui_kit::test]
+    fn without_its_file_a_project_can_only_go_down(cx: &mut TestAppContext) {
+        let fake = Fake::default();
+        for known in fake.known.borrow_mut().iter_mut() {
+            known.missing.clone_from(&known.compose.config_files);
+        }
+        let mut app = Opened::with(fake, Saved::default(), None, cx);
+        app.click("blog");
+        app.click("Compose up");
+        assert!(app.asked().is_empty());
+        app.click("Compose down");
+        assert!(app.shows("Take blog down?"));
+        app.press("escape");
+        app.click("No project");
+        assert!(!app.shows("Compose up") && !app.shows("Compose down"));
+    }
+
+    #[gpui_kit::test]
+    fn a_shell_opens_only_in_what_runs(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-server-1");
+        app.click("Open shell");
+        app.press("cmd-t");
+        let expected = "shell default shop-server-1 None";
+        assert_eq!(app.asked(), [expected, expected]);
+        app.press("escape");
+        app.click("Start shop-admin-1");
+        app.finish(&[]);
+        app.click("shop-admin-1");
+        assert!(!app.shows("Open shell"));
+        app.press("cmd-t");
+        assert_eq!(app.asked().len(), 3, "one start and two shells");
+    }
+
+    #[gpui_kit::test]
+    fn without_compose_it_leads_to_the_tools(cx: &mut TestAppContext) {
+        let fake = Fake::default();
+        let missing = error(ErrorCode::ToolMissing, "Docker Compose was not found", "");
+        *fake.no_compose.borrow_mut() = Some(missing);
+        *fake.tools.borrow_mut() = tools(&[Tool::Compose], true);
+        let mut app = Opened::with(fake, Saved::default(), None, cx);
+        app.click("blog");
+        app.click("Compose up");
+        assert!(app.shows("Docker Compose was not found"));
+        app.click("Open tools");
+        assert!(app.shows("Docker Compose, Not installed"));
     }
 
     #[gpui_kit::test]

@@ -40,6 +40,7 @@ gpui_kit::actions!(
         NextButton,
         PreviousButton,
         OpenLogs,
+        OpenShell,
         FilterLogs,
         FollowLogs,
         CopyLines,
@@ -194,6 +195,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     .in_reach(Reach::Dialog)
     .shown("⇥"),
     Shortcut::new("Open logs", &["cmd-l"], |_| Box::new(OpenLogs)),
+    Shortcut::new("Open shell", &["cmd-t"], |_| Box::new(OpenShell)),
     Shortcut::new("Filter logs", &["cmd-f"], |_| Box::new(FilterLogs)),
     Shortcut::new("Follow new lines", &["end"], |_| Box::new(FollowLogs)),
     Shortcut::new("Copy the selected lines", &["cmd-c"], |_| {
@@ -257,6 +259,7 @@ pub fn init(cx: &mut App) {
             MenuItem::action("Start or Stop", StartOrStop),
             MenuItem::action("Restart", Restart),
             MenuItem::action("Open Logs", OpenLogs),
+            MenuItem::action("Open Shell", OpenShell),
             MenuItem::action("Open Port", OpenPort),
             MenuItem::action("Copy ID", CopyId),
             MenuItem::separator(),

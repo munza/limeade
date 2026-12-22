@@ -14,9 +14,10 @@ use crate::{
     Client, EngineError, ErrorCode, Host, Profile, Sizes, Target,
     colima::Colima,
     docker::Connection,
+    known,
     lock::Lock,
     output,
-    run::Job,
+    run::{Cancel, Job},
     sizes,
     token::Token,
     watch::{self, Target as Where},
@@ -396,11 +397,15 @@ pub(crate) async fn change(
         ProfileChange::Delete(data) => work.run(move |work, send| async move {
             // Without `--force`, Colima waits for an answer that never comes.
             let mut flags = vec!["--force".to_owned()];
-            if matches!(data, Data::Delete { .. }) {
+            let deletes_data = matches!(data, Data::Delete { .. });
+            if deletes_data {
                 flags.push("--data".to_owned());
             }
             work.colima(&["delete"], &flags, "was not deleted", &send)
                 .await?;
+            if deletes_data {
+                known::clear(&work.host.files, &work.profile)?;
+            }
             sizes::save(&work.host.files, &work.profile, Sizes::default())
         }),
     }))
@@ -539,6 +544,8 @@ impl Work {
             ],
             lock: &self.lock,
             log: &self.log,
+            folder: None,
+            cancel: Cancel::default(),
         };
         let tell = |line: String| {
             let step = output::step(&line).map(Progress::Step);
@@ -671,8 +678,12 @@ mod tests {
         assert!(matches!(answer, ProfileConfirmed::Changed(_)));
         assert!(colima.calls().is_empty());
 
+        let projects = ["a", "b"].map(|name| format!("[{name}.shop]\nconfig_files = [\"/x\"]\n"));
+        colima.file(".config/colima-gui/projects.toml", &projects.concat());
         delete("a", Data::Keep).await.unwrap();
         delete("b", typed("b")).await.unwrap();
+        let left = fs::read_to_string(host.files.join("projects.toml")).unwrap();
+        assert!(left.contains("[a.shop]") && !left.contains("[b.shop]"));
         assert_eq!(
             colima.calls(),
             [

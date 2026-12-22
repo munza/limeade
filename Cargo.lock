@@ -1696,6 +1696,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

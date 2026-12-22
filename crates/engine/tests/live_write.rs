@@ -3,11 +3,12 @@
 
 #[cfg(test)]
 mod live_write {
-    use std::{process::Command, time::Duration};
+    use std::{path::Path, process::Command, time::Duration};
 
     use engine::{
-        Action, Client, Confirmed, Container, Engine, ErrorCode, LogUpdate, Outcome, ResourceKind,
-        Target, find_resource,
+        Action, Client, ComposeEnd, ComposeProgress, ComposeRun, Config, Confirmed, Container,
+        DownConfirmed, Engine, ErrorCode, HostEnv, LogUpdate, Outcome, ResourceKind, Target,
+        find_resource,
     };
     use futures_util::StreamExt;
 
@@ -19,6 +20,7 @@ mod live_write {
         volumes: Vec<String>,
         images: Vec<String>,
         networks: Vec<String>,
+        projects: Vec<String>,
     }
 
     impl Made {
@@ -31,6 +33,7 @@ mod live_write {
                 volumes: vec![],
                 images: vec![],
                 networks: vec![],
+                projects: vec![],
             };
             let images = made
                 .docker(&["images", "--format", "{{.Repository}}:{{.Tag}}"])
@@ -115,6 +118,54 @@ mod live_write {
             names
         }
 
+        /// Writes the file of a Compose project with a name of its own, and creates its containers
+        /// and networks. Returns the name.
+        fn project(&mut self, folder: &Path, name: &str, services: &str) -> String {
+            let name = format!("colima-gui-test-{name}-{}", std::process::id());
+            assert!(name.starts_with("colima-gui-test-"));
+            let services = services.replace(
+                "BASE",
+                &format!(
+                    "image: {}, pull_policy: never, stop_grace_period: 1s, labels: *l",
+                    self.image
+                ),
+            );
+            let text = format!(
+                "x-l: &l {{ colima-gui.test: '1' }}\nservices:\n{services}\n\
+                 volumes: {{ data: {{ labels: *l }} }}\n\
+                 networks: {{ default: {{ labels: *l }} }}\n"
+            );
+            let file = folder.join("compose.yaml");
+            std::fs::write(&file, text).unwrap();
+            self.projects.push(name.clone());
+            let file = file.to_str().unwrap();
+            self.docker(&["compose", "-p", &name, "-f", file, "create"])
+                .unwrap();
+            self.note(&name);
+            name
+        }
+
+        /// Notes what a project has now, so that it is removed at the end.
+        fn note(&mut self, project: &str) {
+            let label = format!("label=com.docker.compose.project={project}");
+            let list = |args: &[&str]| -> Vec<String> {
+                let args = [args, &["--filter", &label]].concat();
+                let found = self.docker(&args).unwrap();
+                found.split_whitespace().map(str::to_owned).collect()
+            };
+            let containers = list(&["ps", "-aq", "--no-trunc"]);
+            let mut volumes = list(&["volume", "ls", "-q"]);
+            let networks = list(&["network", "ls", "-q"]);
+            for id in &containers {
+                let format = "{{range .Mounts}}{{println .Name}}{{end}}";
+                let mounts = self.docker(&["inspect", "--format", format, id]).unwrap();
+                volumes.extend(mounts.split_whitespace().map(str::to_owned));
+            }
+            self.containers.extend(containers);
+            self.volumes.extend(volumes);
+            self.networks.extend(networks);
+        }
+
         fn volume_exists(&self, name: &str) -> bool {
             self.docker(&["volume", "inspect", name]).is_ok()
         }
@@ -122,6 +173,9 @@ mod live_write {
 
     impl Drop for Made {
         fn drop(&mut self) {
+            for project in &self.projects.clone() {
+                self.note(project);
+            }
             for id in &self.containers {
                 drop(self.docker(&["rm", "--force", id]));
             }
@@ -322,6 +376,130 @@ mod live_write {
         assert_eq!(act(&client, Action::Start, &[&id]).await[0].result, Ok(()));
         assert_eq!(act(&client, Action::Kill, &[&id]).await[0].result, Ok(()));
         assert!(!read(&client, &id).await.is_up());
+    }
+
+    /// Writes our own files to a folder of the test, not to the user's.
+    fn engine_in(home: &Path) -> Engine {
+        let real = Engine::discover().unwrap().host();
+        let env = HostEnv {
+            home: home.to_path_buf(),
+            colima_home: Some(real.colima_home.clone()),
+            docker_config: Some(real.docker_config.clone()),
+            ..HostEnv::from_process()
+        };
+        Engine::new(&Config::default(), &env).unwrap()
+    }
+
+    async fn end(mut run: ComposeRun) -> (Vec<String>, ComposeEnd) {
+        let mut lines = vec![];
+        loop {
+            match next(&mut run.progress).await {
+                ComposeProgress::Line(line) => lines.push(line),
+                ComposeProgress::Ended(end) => return (lines, end),
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "makes a Compose project in Colima"]
+    async fn a_project_goes_down_and_up_with_its_data() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("a folder");
+        std::fs::create_dir(&folder).unwrap();
+        let engine = engine_in(home.path());
+        let (client, mut made) = start().await;
+        let services = "  web: { BASE, entrypoint: [sh, -c, 'hostname >> /data/x; sleep 600'], \
+                        environment: { A: $NOT_SET_HERE }, volumes: ['data:/data', '/unnamed'] }\n  \
+                        db: { BASE, entrypoint: [sleep, '600'] }";
+        let project = made.project(&folder, "compose", services);
+        let up = async || {
+            let run = engine.compose_up(&client, &project).await.unwrap();
+            let (lines, ended) = end(run).await;
+            assert_eq!(ended.result, Ok(()), "{lines:?}");
+            assert_eq!(ended.warnings.len(), 1, "{ended:?}");
+            assert!(ended.warnings[0].contains("NOT_SET_HERE"));
+        };
+        let own = async || {
+            let mut all = client.containers().await.unwrap();
+            all.retain(|container| container.project.as_ref() == Some(&project));
+            all
+        };
+        up().await;
+        made.note(&project);
+        let running = own().await;
+        assert!(running.len() == 2 && running.iter().all(Container::is_up));
+        let written = |id: &str| made.docker(&["exec", id, "cat", "/data/x"]).unwrap();
+        let web = running.iter().find(|c| c.name.contains("web")).unwrap();
+        let first = written(&web.id);
+
+        let plan = engine.plan_compose_down(&client, &project).await.unwrap();
+        assert_eq!(plan.items.len(), 2);
+        assert!(plan.warnings.iter().any(|warning| warning.contains("web")));
+        let other = engine.compose_down(&client, &project, "other").await;
+        assert!(matches!(other.unwrap(), DownConfirmed::Changed(new) if new == plan));
+        let down = engine.compose_down(&client, &project, &plan.token).await;
+        let DownConfirmed::Started(run) = down.unwrap() else {
+            panic!("the plan did not change");
+        };
+        let (lines, ended) = end(run).await;
+        assert_eq!(ended.result, Ok(()), "{lines:?}");
+        assert_eq!(own().await, []);
+        let label = format!("label=com.docker.compose.project={project}");
+        let networks = made.docker(&["network", "ls", "-q", "--filter", &label]);
+        assert_eq!(networks.unwrap(), "");
+        assert!(made.volume_exists(&format!("{project}_data")));
+
+        up().await;
+        made.note(&project);
+        let again = own().await;
+        let web = again.iter().find(|c| c.name.contains("web")).unwrap();
+        let second = made.docker(&["exec", &web.id, "cat", "/data/x"]).unwrap();
+        assert!(second.starts_with(&first) && second.len() > first.len());
+    }
+
+    #[tokio::test]
+    #[ignore = "makes Compose projects in Colima"]
+    async fn an_up_names_the_container_that_fails_and_can_be_cancelled() {
+        let home = tempfile::tempdir().unwrap();
+        let engine = engine_in(home.path());
+        let (client, mut made) = start().await;
+        let first = made.container("taken", &["-p", "127.0.0.1::9"], FOREVER);
+        act(&client, Action::Start, &[&first]).await;
+        let port = read(&client, &first).await.ports[0].public.unwrap();
+        let services =
+            format!("  web: {{ BASE, entrypoint: [sleep, '600'], ports: ['127.0.0.1:{port}:9'] }}");
+        let project = made.project(home.path(), "port", &services);
+        let run = engine.compose_up(&client, &project).await.unwrap();
+        let error = end(run).await.1.result.unwrap_err();
+        assert_eq!(error.message, format!("{project}-web-1 did not start"));
+        let cause = format!("Port {port} is already in use");
+        assert_eq!(error.cause, Some(cause));
+
+        let services = "  db: { BASE, entrypoint: [sleep, '600'], healthcheck: { test: 'false', \
+                        interval: 1s, retries: 1000 } }\n  \
+                        web: { BASE, entrypoint: [sleep, '600'], depends_on: { db: { condition: \
+                        service_healthy } } }";
+        let project = made.project(home.path(), "waits", services);
+        let mut run = engine.compose_up(&client, &project).await.unwrap();
+        let busy = engine.compose_up(&client, &project).await.unwrap_err();
+        assert_eq!(busy.code, ErrorCode::Busy);
+        while !matches!(next(&mut run.progress).await, ComposeProgress::Line(line) if line.contains("Waiting"))
+        {
+        }
+        let asked = std::time::Instant::now();
+        run.cancel.cancel();
+        let error = end(run).await.1.result.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Cancelled);
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "it stopped by itself"
+        );
+        let run = engine
+            .compose_up(&client, &project)
+            .await
+            .expect("free again");
+        run.cancel.cancel();
+        end(run).await;
     }
 
     async fn next<T>(updates: &mut tokio::sync::mpsc::Receiver<T>) -> T {

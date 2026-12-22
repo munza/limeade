@@ -95,8 +95,8 @@ mod cli {
         let (colima, _docker) = running();
         let projects = json(&colima, &["projects"]).await.1;
         let expected = json!([
-            { "name": "shop", "parent": null, "ticket": null, "status": "unhealthy", "running": 1, "total": 1, "looping": 0, "unhealthy": 1 },
-            { "name": null, "parent": null, "ticket": null, "status": "looping", "running": 1, "total": 2, "looping": 1, "unhealthy": 0 },
+            { "name": "shop", "parent": null, "ticket": null, "status": "unhealthy", "running": 1, "total": 1, "looping": 0, "unhealthy": 1, "missing_files": [] },
+            { "name": null, "parent": null, "ticket": null, "status": "looping", "running": 1, "total": 2, "looping": 1, "unhealthy": 0, "missing_files": [] },
         ]);
         assert_eq!(projects["data"]["projects"], expected);
         let profiles = json(&colima, &["profiles"]).await.1;
@@ -291,6 +291,8 @@ mod cli {
             (7, Some("timed_out"))
         );
         assert_eq!(error["error"]["cause"], "It is running");
+        // The one of that command may still be closing.
+        docker.wait_for_no_listener().await;
 
         let args = ["wait", "db", "--for", "exited", "--timeout", "10s"];
         let remove = async {
@@ -446,6 +448,154 @@ mod cli {
                 .contains("unnamed volume")
         );
         assert_ne!(plain["data"]["confirm"], warned["data"]["confirm"]);
+    }
+
+    /// The project `shop` with one container, and a file for it.
+    fn composed() -> (FakeColima, FakeDocker) {
+        let (colima, docker) = running();
+        colima.file("a shop/compose.yaml", "");
+        let folder = colima.home().join("a shop");
+        let mut web = container("web", "running");
+        web["Labels"] = json!({
+            "com.docker.compose.project": "shop",
+            "com.docker.compose.project.working_dir": folder,
+            "com.docker.compose.project.config_files": folder.join("compose.yaml"),
+        });
+        docker.set(&[web]);
+        colima.compose("echo ' Container web Started' >&2");
+        (colima, docker)
+    }
+
+    #[tokio::test]
+    async fn takes_a_project_down_only_with_its_token_and_brings_it_up_again() {
+        let (colima, docker) = composed();
+        let (exit, plan) = json(&colima, &["down", "shop"]).await;
+        assert_eq!((exit, code(&plan)), (4, "needs_confirmation"));
+        assert_eq!(plan["data"]["items"][0]["name"], "web");
+        let old = json(&colima, &["down", "shop", "--confirm", "old"]).await;
+        assert_eq!((old.0, code(&old.1)), (4, "plan_changed"));
+        assert!(colima.composed().is_empty());
+
+        // What the user's terminal says about Docker and Compose must not matter.
+        let token = plan["data"]["confirm"].as_str().unwrap();
+        let mut down = command(&colima, &["down", "shop", "--confirm", token]);
+        down.env("DOCKER_HOST", "tcp://elsewhere")
+            .env("DOCKER_CONTEXT", "elsewhere")
+            .env("COMPOSE_FILE", "other.yaml");
+        let down = down.output().await.unwrap();
+        assert_eq!(String::from_utf8(down.stdout).unwrap(), "shop down\n");
+        let output = String::from_utf8(down.stderr).unwrap();
+        assert_eq!(output, " Container web Started\n");
+
+        docker.set(&[]);
+        let projects = json(&colima, &["projects"]).await.1;
+        let shop = &projects["data"]["projects"][0];
+        assert_eq!((&shop["name"], &shop["total"]), (&json!("shop"), &json!(0)));
+        let (exit, up) = json(&colima, &["up", "shop"]).await;
+        assert_eq!((exit, &up["data"]["done"]), (0, &json!("up")), "{up}");
+        let folder = colima.home().join("a shop").display().to_string();
+        let real = std::fs::canonicalize(&folder).unwrap();
+        let socket = colima.socket().display().to_string();
+        let start = format!("|unix://{socket}|||compose --progress plain -p shop");
+        let calls = colima.composed();
+        assert_eq!(calls[0], format!("/{start} down"));
+        let up = format!("{start} --project-directory {folder} -f {folder}/compose.yaml up -d");
+        assert!(
+            calls[1] == format!("{folder}{up}") || calls[1] == format!("{}{up}", real.display()),
+            "{calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_up_says_what_went_wrong() {
+        let (colima, docker) = composed();
+        colima.compose(
+            r#"cat >&2 <<'END'
+time="x" level=warning msg="The \"KEY\" variable is not set. Defaulting to a blank string."
+ Container web Error response from daemon: Bind for 0.0.0.0:80 failed: port is already allocated
+END
+exit 1"#,
+        );
+        let (exit, failed) = json(&colima, &["up", "shop"]).await;
+        assert_eq!((exit, code(&failed)), (1, "start_failed"));
+        assert_eq!(failed["error"]["message"], "web did not start");
+        assert_eq!(failed["error"]["cause"], "Port 80 is already in use");
+        let warning = failed["data"]["warnings"][0].as_str().unwrap();
+        assert!(warning.starts_with("The \"KEY\" variable"), "{warning}");
+
+        colima.compose("echo 'yaml: line 3: no' >&2; exit 15");
+        let failed = json(&colima, &["up", "shop"]).await.1;
+        assert_eq!(code(&failed), "compose_failed");
+        assert_eq!(failed["error"]["cause"], "yaml: line 3: no");
+        assert_eq!(
+            code(&json(&colima, &["up", "none"]).await.1),
+            "no_such_project"
+        );
+
+        std::fs::remove_file(colima.home().join("a shop/compose.yaml")).unwrap();
+        let failed = json(&colima, &["up", "shop"]).await.1;
+        assert_eq!(code(&failed), "file_missing");
+        docker.set(&[]);
+        docker.set_resources("volumes", &[volume("shop_data", Some("shop"))]);
+        let left = json(&colima, &["projects"]).await.1;
+        let missing = &left["data"]["projects"][0]["missing_files"];
+        assert!(missing[0].as_str().unwrap().ends_with("compose.yaml"));
+        docker.set_resources("volumes", &[]);
+        let left = json(&colima, &["projects"]).await.1;
+        assert_eq!(left["data"]["projects"], json!([]), "nothing is left of it");
+    }
+
+    #[tokio::test]
+    async fn forgets_only_a_project_without_containers() {
+        let (colima, docker) = composed();
+        assert_eq!(json(&colima, &["ps"]).await.0, 0);
+        let refused = json(&colima, &["forget", "shop"]).await.1;
+        assert_eq!(code(&refused), "in_use");
+        docker.set(&[]);
+        assert_eq!(json(&colima, &["forget", "shop"]).await.0, 0);
+        let again = json(&colima, &["forget", "shop"]).await.1;
+        assert_eq!(code(&again), "no_such_project");
+        assert!(colima.composed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_program_at_a_time_works_on_a_project() {
+        let (colima, _docker) = composed();
+        colima.compose("sleep 1");
+        let args = ["up", "shop"];
+        let (one, two) = tokio::join!(json(&colima, &args), json(&colima, &args));
+        assert_eq!(colima.composed().len(), 1);
+        let mut codes = [one.0, two.0];
+        codes.sort_unstable();
+        assert_eq!(codes, [0, 6], "{one:?} {two:?}");
+    }
+
+    #[tokio::test]
+    async fn control_c_stops_compose() {
+        let (colima, _docker) = composed();
+        // `sleep` would take the signal and leave the shell to go on.
+        colima.compose("trap 'echo stopped >&2; exit 130' INT; while :; do sleep 0.1; done");
+        let up = command(&colima, &["up", "shop", "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = async {
+            while colima.composed().is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let limit = Duration::from_secs(20);
+        tokio::time::timeout(limit, started).await.unwrap();
+        let id = up.id().unwrap().to_string();
+        let sent = Command::new("/bin/kill").args(["-INT", &id]).status();
+        assert!(sent.await.unwrap().success());
+        let output = tokio::time::timeout(limit, up.wait_with_output());
+        let output = output.await.unwrap().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(text, "Stopping\nstopped\n");
+        let answer: Value = String::from_utf8(output.stdout).unwrap().parse().unwrap();
+        assert_eq!(code(&answer), "cancelled");
     }
 
     /// `work` runs with 3 containers, and `other` is stopped.
