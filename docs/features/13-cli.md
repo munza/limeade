@@ -27,6 +27,8 @@ This feature builds the program, the output contract and the commands that only 
 - **Profile:** `--profile`, then `COLIMACTL_PROFILE`, then `default`. It never follows or changes the Docker context. Every result names the profile it used.
 - **Container:** an exact name, `project/service`, or the start of an ID. If several match, list them and do nothing.
 - `--problems` keeps containers that loop, may loop, are unhealthy, or exited with an error.
+- `status` answers a question, so a stopped profile or a missing tool is a result with exit code 0. Every other command needs a running profile, except `profiles`, and exits with 3 without one.
+- `inspect` shows the container's command, which can hold a secret if someone passed one as an argument.
 - `wait` needs no polling by the caller. `--timeout` is 60 s by default. It fails at once when the wanted state cannot come: no health check, or the container was removed.
 
 ## Output
@@ -40,7 +42,7 @@ This feature builds the program, the output contract and the commands that only 
 { "version": 1, "profile": "default", "error": { "code": "not_running", "message": "...", "cause": "...", "fix": "..." } }
 ```
 
-- `profile` is `null` when none was reached. A partial failure has `data` with one result per item, and `error`.
+- `profile` is the one asked for, and `null` for `profiles`. Wrong arguments give plain text on stderr and exit code 2, also with `--json`. A partial failure has `data` with one result per item, and `error`.
 - Streams give one such object per line.
 - Adding a field keeps the version. Removing or changing one raises it. The JSON types live in `cli`, apart from the engine's, so a change inside the engine cannot change the output unnoticed.
 - `logs` cuts lines over 16 KB, removes ANSI codes unless at a terminal, and says when older lines were left out.
@@ -61,7 +63,7 @@ This feature builds the program, the output contract and the commands that only 
 
 ## Confirming
 
-For `rm`, `down`, and profile `stop`, `restart` and `delete`. Build the plan and token in `engine` here; 04 is the first to use them.
+For `rm`, `down`, and profile `stop`, `restart` and `delete`. **Not built yet:** 04 is the first to need it, and builds the plan and token in `engine`, with exit codes 4, 5 and 6.
 
 - **At a terminal:** list the exact items and warnings, then ask. The default answer is no.
 - **Without a terminal, or with `--json`:** change nothing, exit with 4, and return the items, the warnings and a `confirm` token.
@@ -86,4 +88,3 @@ An MCP server, a background service, shell completion, and commands that only re
 - With no terminal, no command waits for input.
 - An environment value never appears in any output, also not in an error. A test uses a marked value.
 - `cargo tree -p colimactl` has no GPUI crate.
-- The confirm token has engine tests: same state gives the same token, and a changed item, profile or action gives another.

@@ -224,6 +224,7 @@ mod cli {
             (code, error["error"]["code"].as_str()),
             (7, Some("timed_out"))
         );
+        assert_eq!(error["error"]["cause"], "It is running");
 
         let args = ["wait", "db", "--for", "exited", "--timeout", "10s"];
         let remove = async {

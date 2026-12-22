@@ -34,3 +34,4 @@
 - A test proves that removing a container leaves its named and unnamed volumes.
 - A container removed elsewhere in the meantime gives "It no longer exists", and the list refreshes.
 - Pressing a button twice sends one command.
+- The confirm token (13) has engine tests: the same state gives the same token, and a changed item, profile or action gives another.

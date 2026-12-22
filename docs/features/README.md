@@ -19,7 +19,7 @@ A claim marked **Check first** was not tested. Test it before building on it.
 | #   | Feature                                                  | Plan phase | Needs  | Status |
 | --- | -------------------------------------------------------- | ---------- | ------ | ------ |
 | 01  | [Engine and connection](01-engine-connection.md)         | 1          | none   | Done   |
-| 13  | [Command line tool](13-cli.md)                           | 1b         | 01     | Ready  |
+| 13  | [Command line tool](13-cli.md)                           | 1b         | 01     | Done   |
 | 02  | [App shell and navigation](02-app-shell.md)              | 2          | 01     | Ready  |
 | 03  | [Container lists and details](03-containers.md)          | 2          | 02     | Ready  |
 | 04  | [Container actions](04-container-actions.md)             | 3          | 03     | Ready  |
