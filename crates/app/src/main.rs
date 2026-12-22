@@ -40,9 +40,12 @@ fn main() -> ExitCode {
         });
         Settings::default()
     });
+    let saved_path = Config::path(&env).with_file_name("state.toml");
+    let saved = Saved::load(&saved_path);
+    let profile = saved.profile.as_deref().unwrap_or("default");
     let source = engine
         .map_err(|error| error.to_string())
-        .and_then(|engine| Source::live(engine, "default").map_err(|error| error.to_string()));
+        .and_then(|engine| Source::live(engine, profile).map_err(|error| error.to_string()));
     let source = match source {
         Ok(source) => source,
         Err(error) => {
@@ -50,9 +53,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let saved_path = Config::path(&env).with_file_name("state.toml");
-    let saved = Saved::load(&saved_path);
-
     gpui_kit::application()
         .with_assets(AppAssets)
         .with_quit_mode(QuitMode::LastWindowClosed)

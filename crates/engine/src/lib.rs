@@ -43,8 +43,8 @@ pub use model::{
     Snapshot,
 };
 pub use profile::{
-    Data, NewProfile, Processor, ProfileChange, ProfileConfirmed, ProfilePlan, Progress, Step,
-    Volumes,
+    Data, NewProfile, Processor, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview,
+    ProfilePlan, Progress, Step, Volumes,
 };
 pub use query::{ContainerStatus, find_container};
 pub use sizes::Sizes;
@@ -108,6 +108,16 @@ impl Engine {
 
     pub async fn profiles(&self) -> Result<Vec<Profile>, EngineError> {
         Colima::new(&self.host)?.list().await
+    }
+
+    /// All profiles with how many containers run in each. Connects to each that runs, so only for
+    /// when someone looks.
+    pub async fn profile_overview(&self) -> Result<Vec<ProfileOverview>, EngineError> {
+        profile::overview(&self.host).await
+    }
+
+    pub async fn profile_info(&self, profile: &str) -> Result<ProfileInfo, EngineError> {
+        profile::info(&self.host, profile).await
     }
 
     /// Starts a stopped profile, with these sizes and those that wait for the next start. The work

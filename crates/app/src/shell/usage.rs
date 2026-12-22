@@ -127,6 +127,9 @@ impl Shell {
 
     /// The containers whose numbers can be seen: a project's line shows the sum of its own.
     fn in_view(&self) -> Vec<&Container> {
+        if !self.shows_containers() {
+            return vec![];
+        }
         if let Some(tab) = self.nav.active_tab() {
             let shown = self.panes(&tab.id).shows(super::panes::Pane::Stats);
             return self
@@ -300,7 +303,7 @@ fn percent(cpu: f64) -> String {
     format!("{cpu:.1}%")
 }
 
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     let megabytes = bytes >> 20;
     if megabytes < 1000 {
         return format!("{megabytes} MB");

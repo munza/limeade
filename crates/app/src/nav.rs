@@ -43,6 +43,8 @@ pub struct Tab {
 pub enum Place {
     List(Filter),
     Container(Tab),
+    /// The page about the profile itself.
+    Colima,
 }
 
 /// A step of the history.
@@ -59,6 +61,8 @@ pub struct Open {
     /// The ID of the open tab. `None` is the list.
     pub active: Option<String>,
     pub filter: Filter,
+    /// The page about the profile is open, over the list.
+    pub colima: bool,
 }
 
 const HISTORY: usize = 100;
@@ -101,6 +105,7 @@ impl Nav {
             tabs: vec![],
             active: None,
             filter: Filter::All,
+            colima: false,
         };
         self.open.get(&self.profile).unwrap_or(&NOTHING)
     }
@@ -114,8 +119,21 @@ impl Nav {
     }
 
     #[must_use]
+    pub fn is_at_colima(&self) -> bool {
+        self.open().colima
+    }
+
+    /// After a profile was deleted. Not for the one the user is in.
+    pub fn forget(&mut self, profile: &str) {
+        self.open.remove(profile);
+        self.past.retain(|stop| stop.profile != profile);
+        self.future.retain(|stop| stop.profile != profile);
+    }
+
+    #[must_use]
     pub fn here(&self) -> Stop {
         let place = match self.active_tab() {
+            _ if self.is_at_colima() => Place::Colima,
             Some(tab) => Place::Container(tab.clone()),
             None => Place::List(self.open().filter.clone()),
         };
@@ -166,7 +184,9 @@ impl Nav {
     fn arrive(&mut self, stop: Stop) {
         self.enter(&stop.profile);
         let open = self.open.entry(stop.profile).or_default();
+        open.colima = stop.place == Place::Colima;
         match stop.place {
+            Place::Colima => open.active = None,
             Place::List(filter) => {
                 open.active = None;
                 open.filter = filter;

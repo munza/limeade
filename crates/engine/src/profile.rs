@@ -104,6 +104,71 @@ pub enum ProfileConfirmed {
     Changed(ProfilePlan),
 }
 
+/// A line of a menu of profiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileOverview {
+    pub profile: Profile,
+    /// How many containers run. `None` when it is stopped or could not be read.
+    pub running: Option<usize>,
+}
+
+/// One profile and its settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileInfo {
+    pub profile: Profile,
+    /// Sizes for the next start.
+    pub waiting: Sizes,
+    /// Of a profile that runs.
+    pub socket: Option<PathBuf>,
+    /// The only one cannot be deleted.
+    pub is_only: bool,
+}
+
+impl NewProfile {
+    /// Whether a new profile can have this name. Not whether it is still free.
+    pub fn check_name(name: &str) -> Result<(), EngineError> {
+        check_new_name(name)
+    }
+}
+
+pub(crate) async fn overview(host: &Host) -> Result<Vec<ProfileOverview>, EngineError> {
+    let all = Colima::new(host)?.list().await?;
+    let read = all.into_iter().map(|profile| async move {
+        let running = if profile.is_running() && profile.is_supported() {
+            let snapshot = watch::read_once(host, &profile.name).await.ok();
+            snapshot
+                .filter(|snapshot| snapshot.state == crate::ProfileState::Connected)
+                .map(|snapshot| {
+                    let running = |c: &&crate::Container| c.state == crate::ContainerState::Running;
+                    snapshot.containers.iter().filter(running).count()
+                })
+        } else {
+            None
+        };
+        ProfileOverview { profile, running }
+    });
+    Ok(futures_util::future::join_all(read).await)
+}
+
+pub(crate) async fn info(host: &Host, name: &str) -> Result<ProfileInfo, EngineError> {
+    let colima = Colima::new(host)?;
+    let all = colima.list().await?;
+    let is_only = all.len() == 1;
+    let profile = all.into_iter().find(|profile| profile.name == name);
+    let profile = profile.ok_or_else(|| watch::missing(name))?;
+    let socket = if profile.is_running() {
+        colima.socket(name).await.ok()
+    } else {
+        None
+    };
+    Ok(ProfileInfo {
+        waiting: sizes::waiting(&host.files, name)?,
+        profile,
+        socket,
+        is_only,
+    })
+}
+
 /// The work on one profile, while its lock is held.
 struct Work {
     host: Arc<Host>,
@@ -680,5 +745,36 @@ mod tests {
                 "delete --profile b --force --data"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn reads_a_profile_with_what_waits_for_it() {
+        let colima = testkit::FakeColima::new();
+        colima.profiles(&[("a", "Stopped"), ("b", "Stopped")]);
+        let config = crate::Config {
+            colima: Some(colima.program()),
+            ..crate::Config::default()
+        };
+        let env = crate::HostEnv {
+            home: colima.home(),
+            path: None,
+            colima_home: None,
+        };
+        let host = Host::find(&config, &env);
+        let sizes = Sizes {
+            cpus: Some(4),
+            ..Sizes::default()
+        };
+        save_sizes(&host, "a", sizes).await.unwrap();
+        let read = info(&host, "a").await.unwrap();
+        assert_eq!((read.waiting, read.is_only), (sizes, false));
+        assert_eq!(read.socket, None, "it does not run");
+        let all = overview(&host).await.unwrap();
+        assert!(all.iter().all(|one| one.running.is_none()));
+        colima.profiles(&[("b", "Stopped")]);
+        assert!(info(&host, "b").await.unwrap().is_only);
+        let error = info(&host, "a").await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::NoSuchProfile);
+        assert!(colima.calls().is_empty());
     }
 }

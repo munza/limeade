@@ -1,16 +1,16 @@
-use engine::{Engine, ProfileState};
+use engine::{Engine, ProfileState, Sizes};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, accesskit::Role, base::TestSupportExt,
     component::IconName, div, prelude::FluentBuilder, px,
 };
 
-use super::Shell;
+use super::{Shell, asking::Wanted};
 use crate::{
-    nav::Filter,
+    nav::{Filter, Place},
     theme::Tokens,
     when,
-    widgets::{Control, icon_button},
+    widgets::{Control, button, icon_button},
 };
 
 impl Shell {
@@ -20,7 +20,9 @@ impl Shell {
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement + use<> {
         let body = match self.why_nothing() {
-            Some((title, text)) => message(title, text, &Tokens::of(cx)),
+            _ if let Some(work) = self.work_in_view() => self.render_work(work, cx),
+            _ if self.nav.is_at_colima() => self.render_colima(cx),
+            Some((title, text)) => message(title, text, self.ways_on(cx), &Tokens::of(cx)),
             None => match self
                 .nav
                 .active_tab()
@@ -38,7 +40,7 @@ impl Shell {
             .gap(px(8.))
             .px(px(8.))
             .children(self.render_notice(cx))
-            .children(self.render_lost(cx))
+            .children(self.render_lost(cx).filter(|_| self.shows_containers()))
             .child(body)
     }
 
@@ -50,11 +52,14 @@ impl Shell {
             ProfileState::Connecting => (format!("Connecting to {profile}"), String::new()),
             ProfileState::Stopped => (
                 format!("{profile} is stopped"),
-                format!("Start it with: colima start {profile}"),
+                "Its containers and volumes are kept.".into(),
             ),
             ProfileState::NoProfile => (
                 format!("Colima has no profile named {profile}"),
-                format!("Create it with: colima start {profile}"),
+                match profile.as_str() {
+                    "default" => "Starting it creates it, with 2 CPUs and 2 GB of memory.".into(),
+                    _ => "Choose another one in the menu, or create a new one.".into(),
+                },
             ),
             ProfileState::Unsupported { runtime } => (
                 format!("{profile} runs {runtime}"),
@@ -69,6 +74,34 @@ impl Shell {
                 (error.message.clone(), more.collect::<Vec<_>>().join(". "))
             }
         })
+    }
+
+    /// What can be done when there is nothing to show.
+    fn ways_on(&self, cx: &mut Context<'_, Self>) -> Vec<AnyElement> {
+        let settings = |cx: &mut Context<'_, Self>| {
+            button("open-settings", "Settings", true, cx)
+                .on_click(cx.listener(|this, _, _, cx| this.go(Place::Colima, cx)))
+                .into_any_element()
+        };
+        match &self.snapshot.state {
+            ProfileState::Stopped => vec![self.start_button(cx), settings(cx)],
+            ProfileState::NoProfile if self.nav.profile() == "default" => {
+                vec![self.start_button(cx)]
+            }
+            ProfileState::NoProfile => vec![
+                button("new-profile", "New profile", true, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_new_profile(window, cx)))
+                    .into_any_element(),
+            ],
+            ProfileState::Failed(_) => vec![
+                button("try-now", "Try now", true, cx)
+                    .on_click(cx.listener(|this, _, _, _| this.source.backend.retry_now()))
+                    .into_any_element(),
+                settings(cx),
+            ],
+            ProfileState::Unsupported { .. } => vec![settings(cx)],
+            _ => vec![],
+        }
     }
 
     fn lost_text(&self) -> String {
@@ -86,18 +119,16 @@ impl Shell {
                 .aria_label("Docker stopped answering")
                 .child(div().flex_1().min_w_0().child(self.lost_text()))
                 .child(
-                    div()
-                        .id("try-now")
-                        .test_support()
-                        .role(Role::Button)
-                        .aria_label("Try now")
-                        .px(px(10.))
-                        .py(px(3.))
-                        .rounded(px(7.))
-                        .bg(tokens.hover)
-                        .child("Try now")
+                    button("try-now", "Try now", true, cx)
                         .on_click(cx.listener(|this, _, _, _| this.source.backend.retry_now())),
                 )
+                .child(Self::ask_button(
+                    "restart-lost",
+                    format!("Restart {}", self.snapshot.profile),
+                    true,
+                    Wanted::Restart(Sizes::default()),
+                    cx,
+                ))
         })
     }
 
@@ -124,6 +155,7 @@ impl Shell {
             return message(
                 "No containers in this project".into(),
                 String::new(),
+                vec![],
                 &tokens,
             );
         }
@@ -218,7 +250,7 @@ fn bar(id: &'static str, tokens: &Tokens) -> Control {
         .bg(tokens.warn_bg)
 }
 
-fn message(title: String, text: String, tokens: &Tokens) -> AnyElement {
+fn message(title: String, text: String, buttons: Vec<AnyElement>, tokens: &Tokens) -> AnyElement {
     div()
         .id("message")
         .test_support()
@@ -238,6 +270,9 @@ fn message(title: String, text: String, tokens: &Tokens) -> AnyElement {
         )
         .when(!text.is_empty(), |message| {
             message.child(div().max_w(px(460.)).text_color(tokens.ink2).child(text))
+        })
+        .when(!buttons.is_empty(), |message| {
+            message.child(div().pt(px(8.)).flex().gap(px(8.)).children(buttons))
         })
         .into_any_element()
 }

@@ -12,7 +12,7 @@ mod common;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use colima_gui::{saved::Saved, theme::Tokens};
-use engine::{Ended, LogUpdate};
+use engine::{Ended, ErrorCode, LogUpdate, Progress, Step};
 use gpui_kit::{
     HeadlessAppContext, WindowAppearance, px, size,
     test::{TestQueryExt, TestWindowExt},
@@ -31,7 +31,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 16] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 22] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -126,6 +126,70 @@ fn main() {
             false,
             &["key:cmd-/"],
         ),
+        (
+            "profiles",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["Colima default, Running"],
+        ),
+        (
+            "colima",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &[
+                "Colima default, Running",
+                "Settings for default",
+                "More memory",
+            ],
+        ),
+        (
+            "delete-profile",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &[
+                "Colima default, Running",
+                "Settings for default",
+                "Delete default",
+                "Delete data too",
+            ],
+        ),
+        (
+            "new-profile",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["Colima default, Running", "New profile", "type:Work"],
+        ),
+        (
+            "starting",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &[
+                "Colima default, Running",
+                "New profile",
+                "type:work",
+                "Create and start",
+                "work:",
+            ],
+        ),
+        (
+            "not-started",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &[
+                "Colima default, Running",
+                "New profile",
+                "type:work",
+                "Create and start",
+                "work:",
+                "fail:",
+            ],
+        ),
     ];
     for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
@@ -160,6 +224,14 @@ fn main() {
         })
         .expect("the window is open");
         for label in clicks {
+            let working = fake.working.borrow().last().cloned();
+            if let Some(send) = working {
+                for progress in progress(label) {
+                    send.try_send(progress).expect("the window listens");
+                }
+                cx.run_until_parked();
+                continue;
+            }
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 if let Some(key) = label.strip_prefix("key:") {
@@ -201,6 +273,21 @@ fn main() {
             .save(folder.join(format!("{name}.png")))
             .expect("the picture can be written");
     }
+}
+
+fn progress(label: &str) -> Vec<Progress> {
+    if label == "fail:" {
+        let message = "The disk of the virtual machine is locked";
+        let cause = "An earlier run did not shut down cleanly.";
+        let error = common::error(ErrorCode::DiskLocked, message, cause);
+        return vec![Progress::Ended(Err(error))];
+    }
+    vec![
+        Progress::Step(Step::Settings),
+        Progress::Line("level=info msg=\"starting colima [profile=work]\"".into()),
+        Progress::Step(Step::Machine),
+        Progress::Line("level=info msg=\"creating and starting ...\" context=vm".into()),
+    ]
 }
 
 fn log() -> [LogUpdate; 3] {

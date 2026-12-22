@@ -1,9 +1,8 @@
-use engine::ProfileState;
 use gpui_kit::{
-    AnyElement, AppContext, Context, CursorStyle, DragMoveEvent, Empty, FontWeight,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render,
-    StatefulInteractiveElement, Styled, Window, accesskit::Role, base::TestSupportExt,
-    component::IconName, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext, Context, CursorStyle, DragMoveEvent, Empty, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled,
+    Window, accesskit::Role, base::TestSupportExt, component::IconName, div,
+    prelude::FluentBuilder, px,
 };
 
 use super::{
@@ -196,6 +195,7 @@ impl Shell {
     /// With a container's tab open, that container's project is the selected one.
     pub(super) fn selected_project(&self) -> Option<Filter> {
         match self.nav.active_tab() {
+            _ if self.nav.is_at_colima() => None,
             Some(tab) => self
                 .container(&tab.id)
                 .map(|found| Filter::project(found.project.as_deref())),
@@ -207,54 +207,10 @@ impl Shell {
     pub(super) fn go_to_section(&mut self, cx: &mut Context<'_, Self>) {
         let filter = match self.nav.active_tab() {
             Some(_) => self.nav.open().filter.clone(),
+            None if self.nav.is_at_colima() => self.nav.open().filter.clone(),
             None => Filter::All,
         };
         self.go(Place::List(filter), cx);
-    }
-
-    fn render_profile(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
-        let tokens = Tokens::of(cx);
-        let (mark, word) = match &self.snapshot.state {
-            ProfileState::Connected => (tokens.run, "Running"),
-            ProfileState::Connecting => (tokens.ink3, "Connecting"),
-            ProfileState::Lost { .. } => (tokens.warn, "Not answering"),
-            ProfileState::Failed(_) => (tokens.bad, "Not connected"),
-            ProfileState::Stopped => (tokens.ink3, "Stopped"),
-            ProfileState::Unsupported { .. } => (tokens.ink3, "Not supported"),
-            ProfileState::NoProfile => (tokens.ink3, "No profile"),
-            ProfileState::ToolMissing => (tokens.bad, "Not installed"),
-        };
-        div()
-            .flex_none()
-            .border_t_1()
-            .border_color(tokens.line)
-            .p(px(8.))
-            .child(
-                div()
-                    .id("profile")
-                    .aria_label(format!("Colima {}, {word}", self.snapshot.profile))
-                    .p(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .child(div().size(px(9.)).flex_none().rounded_full().bg(mark))
-                    .child(div().text_color(tokens.ink2).child("Colima"))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.snapshot.profile.clone()),
-                    )
-                    .child(
-                        div()
-                            .ml_auto()
-                            .flex_none()
-                            .text_size(tokens.label_size())
-                            .text_color(tokens.ink3)
-                            .child(word),
-                    ),
-            )
     }
 
     fn render_edge(cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {

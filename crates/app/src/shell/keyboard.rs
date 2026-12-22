@@ -73,7 +73,8 @@ impl Shell {
     /// Where the keys act. The log has no spots: there they scroll.
     pub(super) fn focused(&self) -> Option<&Spot> {
         let in_log = self.nav.active_tab().is_some() && self.cursor.area == Area::List;
-        self.cursor.focused().filter(|_| !in_log)
+        let hidden = self.cursor.area != Area::Sidebar && !self.shows_containers();
+        self.cursor.focused().filter(|_| !in_log && !hidden)
     }
 
     pub(super) fn cursor_in(&self, pane: Pane) -> bool {
@@ -95,6 +96,7 @@ impl Shell {
                 let rows = rows.filter(|_| self.is_readable());
                 std::iter::once(Spot::Section).chain(rows).collect()
             }
+            Area::List | Area::Details if !self.shows_containers() => vec![],
             Area::List if self.nav.active_tab().is_some() || !self.is_readable() => vec![],
             Area::List => self.items.iter().filter_map(spot_of).collect(),
             Area::Details => match self.nav.active_tab() {
@@ -163,7 +165,7 @@ impl Shell {
 
     pub(super) fn step(&mut self, by: isize, cx: &mut Context<'_, Self>) {
         let area = self.cursor.area;
-        if area == Area::List && self.log_in_view().is_some() {
+        if area == Area::List && self.shows_containers() && self.log_in_view().is_some() {
             self.cursor.shown = true;
             return self.scroll_log(by, cx);
         }

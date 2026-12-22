@@ -1,11 +1,12 @@
 //! Where the window gets its data and sends its commands. The engine runs on Tokio threads; GPUI
 //! only reads channels.
 
-use std::{fmt, future::Future, io, pin::Pin};
+use std::{cell::RefCell, fmt, future::Future, io, pin::Pin};
 
 use engine::{
-    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, LogUpdate, Outcome, Plan,
-    Reading, Snapshot, Target, Watch,
+    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, LogUpdate, NewProfile,
+    Outcome, Plan, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview, ProfilePlan,
+    Progress, Reading, Sizes, Snapshot, Target, Watch,
 };
 use futures_util::StreamExt;
 use tokio::{
@@ -29,6 +30,25 @@ pub trait Backend {
     fn stats(&self, ids: Vec<String>) -> mpsc::Receiver<Reading>;
     fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan>;
     fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed>;
+    /// Follows another profile from now on, and lets go of the last one.
+    fn switch(&self, profile: &str) -> watch::Receiver<Snapshot>;
+    fn profiles(&self) -> Answer<Vec<ProfileOverview>>;
+    fn profile(&self, name: &str) -> Answer<ProfileInfo>;
+    fn start_profile(
+        &self,
+        name: &str,
+        sizes: Sizes,
+        force_stop: bool,
+    ) -> Answer<mpsc::Receiver<Progress>>;
+    fn create_profile(&self, new: NewProfile) -> Answer<mpsc::Receiver<Progress>>;
+    fn plan_profile(&self, name: &str, change: ProfileChange) -> Answer<ProfilePlan>;
+    fn change_profile(
+        &self,
+        name: &str,
+        change: ProfileChange,
+        token: String,
+    ) -> Answer<ProfileConfirmed>;
+    fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()>;
 }
 
 pub struct Source {
@@ -57,16 +77,21 @@ impl Source {
             engine.watch(profile)
         };
         Ok(Self {
-            engine,
             snapshots: watch.snapshots(),
-            backend: Box::new(Live { watch, runtime }),
+            backend: Box::new(Live {
+                watch: RefCell::new(watch),
+                engine: engine.clone(),
+                runtime,
+            }),
+            engine,
         })
     }
 }
 
 /// The watch comes first, so that it ends before its runtime.
 struct Live {
-    watch: Watch,
+    watch: RefCell<Watch>,
+    engine: Engine,
     runtime: Runtime,
 }
 
@@ -76,15 +101,22 @@ impl Live {
         T: Send + 'static,
         F: Future<Output = Result<T, EngineError>> + Send,
     {
-        let client = self.watch.client();
-        let task = self.runtime.spawn(async move { ask(client?).await });
+        let client = self.watch.borrow().client();
+        self.answer(async move { ask(client?).await })
+    }
+
+    fn answer<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<T, EngineError>> + Send + 'static,
+    ) -> Answer<T> {
+        let task = self.runtime.spawn(work);
         Box::pin(async move { task.await.unwrap_or_else(|_| Err(EngineError::stopped())) })
     }
 }
 
 impl Backend for Live {
     fn retry_now(&self) {
-        self.watch.retry_now();
+        self.watch.borrow().retry_now();
     }
 
     fn details(&self, id: &str) -> Answer<ContainerDetails> {
@@ -94,7 +126,7 @@ impl Backend for Live {
 
     fn act(&self, action: Action, targets: Vec<Target>) -> mpsc::Receiver<Outcome> {
         let (send, receive) = mpsc::channel(16);
-        let client = self.watch.client();
+        let client = self.watch.borrow().client();
         self.runtime.spawn(async move {
             let client = match client {
                 Ok(client) => client,
@@ -121,7 +153,7 @@ impl Backend for Live {
 
     fn follow(&self, id: &str) -> mpsc::Receiver<Result<LogUpdate, EngineError>> {
         let _inside = self.runtime.enter();
-        match self.watch.client() {
+        match self.watch.borrow().client() {
             Ok(client) => client.follow(id, FIRST_LINES),
             Err(error) => {
                 let (send, receive) = mpsc::channel(1);
@@ -135,7 +167,7 @@ impl Backend for Live {
 
     fn stats(&self, ids: Vec<String>) -> mpsc::Receiver<Reading> {
         let _inside = self.runtime.enter();
-        match self.watch.client() {
+        match self.watch.borrow().client() {
             Ok(client) => client.stats(ids),
             // Closed at once. The next connection asks again.
             Err(_not_connected) => mpsc::channel(1).1,
@@ -148,5 +180,58 @@ impl Backend for Live {
 
     fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed> {
         self.ask(async move |client: Client| client.remove(&ids, &token).await)
+    }
+
+    fn switch(&self, profile: &str) -> watch::Receiver<Snapshot> {
+        let _inside = self.runtime.enter();
+        let watch = self.engine.watch(profile);
+        let snapshots = watch.snapshots();
+        drop(self.watch.replace(watch));
+        snapshots
+    }
+
+    fn profiles(&self) -> Answer<Vec<ProfileOverview>> {
+        let engine = self.engine.clone();
+        self.answer(async move { engine.profile_overview().await })
+    }
+
+    fn profile(&self, name: &str) -> Answer<ProfileInfo> {
+        let (engine, name) = (self.engine.clone(), name.to_owned());
+        self.answer(async move { engine.profile_info(&name).await })
+    }
+
+    fn start_profile(
+        &self,
+        name: &str,
+        sizes: Sizes,
+        force_stop: bool,
+    ) -> Answer<mpsc::Receiver<Progress>> {
+        let (engine, name) = (self.engine.clone(), name.to_owned());
+        self.answer(async move { engine.start_profile(&name, sizes, force_stop).await })
+    }
+
+    fn create_profile(&self, new: NewProfile) -> Answer<mpsc::Receiver<Progress>> {
+        let engine = self.engine.clone();
+        self.answer(async move { engine.create_profile(new).await })
+    }
+
+    fn plan_profile(&self, name: &str, change: ProfileChange) -> Answer<ProfilePlan> {
+        let (engine, name) = (self.engine.clone(), name.to_owned());
+        self.answer(async move { engine.plan_profile_change(&name, &change).await })
+    }
+
+    fn change_profile(
+        &self,
+        name: &str,
+        change: ProfileChange,
+        token: String,
+    ) -> Answer<ProfileConfirmed> {
+        let (engine, name) = (self.engine.clone(), name.to_owned());
+        self.answer(async move { engine.change_profile(&name, change, &token).await })
+    }
+
+    fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()> {
+        let (engine, name) = (self.engine.clone(), name.to_owned());
+        self.answer(async move { engine.save_sizes(&name, sizes).await })
     }
 }

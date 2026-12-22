@@ -1,9 +1,9 @@
 //! What can be done now, for the shortcuts and for the list of all actions.
 
-use engine::{Action as Act, Container, Project};
+use engine::{Action as Act, Container, ProfileState, Project, Sizes};
 use gpui_kit::{Action, ClipboardItem, Context, Window};
 
-use super::{Shell, keyboard::Spot};
+use super::{Shell, asking::Wanted, keyboard::Spot};
 use crate::{
     actions::{
         self, CloseTab, CopyId, CopyLines, FilterLogs, FollowLogs, GoBack, GoForward,
@@ -26,6 +26,11 @@ pub(super) enum Run {
     Port(u16),
     Project(Option<String>),
     Retry,
+    StartProfile,
+    AskProfile(Wanted),
+    NewProfile,
+    Switch(String),
+    Colima,
     CloseNotice,
     Window(fn() -> Box<dyn Action>),
 }
@@ -65,6 +70,9 @@ impl Shell {
     /// The container that a shortcut works on: the open tab, the focused row, or the one in the
     /// details.
     pub(super) fn current(&self) -> Option<&Container> {
+        if !self.shows_containers() {
+            return None;
+        }
         let id = match (self.nav.active_tab(), self.focused(), &self.selected) {
             (Some(tab), ..) => &tab.id,
             (_, Some(Spot::Container(id)), _) => id,
@@ -77,6 +85,9 @@ impl Shell {
     }
 
     fn current_project(&self) -> Option<&Project> {
+        if !self.shows_containers() {
+            return None;
+        }
         let name = match (self.current(), self.focused(), &self.nav.open().filter) {
             (Some(container), ..) => container.project.clone(),
             (_, Some(Spot::Header(name)), _) => name.clone(),
@@ -96,11 +107,15 @@ impl Shell {
             title: tree::label(project).to_owned(),
             entries: self.project_commands(project),
         });
+        let colima = Group {
+            title: "Colima".into(),
+            entries: self.profile_commands(),
+        };
         let app = Group {
             title: "App".into(),
             entries: self.app_commands(),
         };
-        let groups = container.into_iter().chain(project).chain([app]);
+        let groups = container.into_iter().chain(project).chain([colima, app]);
         groups.filter(|group| !group.entries.is_empty()).collect()
     }
 
@@ -170,6 +185,30 @@ impl Shell {
         entries
     }
 
+    fn profile_commands(&self) -> Vec<Entry> {
+        let here = self.nav.profile();
+        let mut entries = Vec::new();
+        if self.is_working(here) || self.snapshot.state == ProfileState::ToolMissing {
+            // Nothing can be done with it now.
+        } else if self.is_stopped() {
+            entries.push(entry(format!("Start {here}"), Run::StartProfile));
+        } else {
+            let restart = Wanted::Restart(Sizes::default());
+            entries.push(entry(format!("Restart {here}…"), Run::AskProfile(restart)));
+            entries.push(entry(
+                format!("Stop {here}…"),
+                Run::AskProfile(Wanted::Stop),
+            ));
+        }
+        if !self.nav.is_at_colima() {
+            entries.push(entry(format!("Settings for {here}"), Run::Colima));
+        }
+        let others = self.profile_names().into_iter().filter(|name| name != here);
+        entries.extend(others.map(|name| entry(format!("Switch to {name}"), Run::Switch(name))));
+        entries.push(entry("New profile…", Run::NewProfile));
+        entries
+    }
+
     fn app_commands(&self) -> Vec<Entry> {
         let window = |name: &str, action| entry(name, Run::Window(action)).key(action);
         let several = !self.nav.open().tabs.is_empty();
@@ -220,7 +259,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        if self.removal.is_some() || self.overlay.is_some() {
+        if self.is_asking() || self.overlay.is_some() {
             return;
         }
         let entries = self
@@ -257,6 +296,14 @@ impl Shell {
             Run::CopyId(id) => cx.write_to_clipboard(ClipboardItem::new_string(id)),
             Run::Port(port) => cx.open_url(&layout::url(port)),
             Run::Project(name) => self.go(Place::List(Filter::project(name.as_deref())), cx),
+            Run::StartProfile => {
+                let profile = self.nav.profile().to_owned();
+                self.start_profile(&profile, Sizes::default(), false, cx);
+            }
+            Run::AskProfile(wanted) => self.ask_profile(wanted, window, cx),
+            Run::NewProfile => self.ask_new_profile(window, cx),
+            Run::Switch(name) => self.switch_profile(&name, cx),
+            Run::Colima => self.go(Place::Colima, cx),
             Run::Retry => self.source.backend.retry_now(),
             Run::CloseNotice => {
                 self.notice = None;

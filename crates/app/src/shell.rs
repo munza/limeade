@@ -1,17 +1,23 @@
 //! The window: sidebar, tab bar and content.
 
 mod acting;
+mod asking;
+mod colima;
 mod commands;
 mod containers;
 mod content;
 mod details;
+mod dialog;
 mod keyboard;
 mod logs;
+mod menu;
+mod new_profile;
 mod overlay;
 mod panes;
 mod sidebar;
 mod tabs;
 mod usage;
+mod work;
 
 use std::{
     cell::Cell,
@@ -20,26 +26,31 @@ use std::{
     time::Duration,
 };
 
-use engine::{Container, ContainerStatus, EngineError, ProfileState, Project, Snapshot};
+use engine::{
+    Container, ContainerStatus, EngineError, ProfileOverview, ProfileState, Project, Snapshot,
+};
 use gpui_kit::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ListAlignment,
     ListState, ParentElement, Render, ScrollHandle, Styled, Subscription, Task, Window, div, px,
 };
 
 use acting::{Busy, Removal};
+use colima::ColimaPage;
 use details::{Loaded, Selected};
+use dialog::Dialog;
 use keyboard::Cursor;
 use logs::LogPane;
 use overlay::Overlay;
 use panes::Panes;
 use usage::Usage;
+use work::Work;
 
 use crate::{
     actions::{
         Activate, CloseTab, CopyId, CopyLines, Dismiss, FilterLogs, FollowLogs, GoBack, GoForward,
         GoToContainers, GoToTab, MoveDown, MoveLeft, MoveRight, MoveUp, NextButton, NextTab,
-        OpenLogs, OpenPort, PreviousTab, Remove, Restart, Search, ShowActions, ShowPanes,
-        ShowShortcuts, StartOrStop, ToggleSidebar,
+        OpenLogs, OpenPort, PreviousButton, PreviousTab, Remove, Restart, Search, ShowActions,
+        ShowPanes, ShowShortcuts, StartOrStop, ToggleSidebar,
     },
     layout,
     list::{self, Item},
@@ -79,6 +90,14 @@ pub struct Shell {
     /// Why the last action on a container failed.
     failed: BTreeMap<String, EngineError>,
     removal: Option<Removal>,
+    dialog: Option<Dialog>,
+    /// As they were when last read.
+    profiles: Vec<ProfileOverview>,
+    reading_profiles: Option<Task<()>>,
+    /// Starts, stops and deletes that go on or failed, by profile.
+    work: BTreeMap<String, Work>,
+    /// The data of the page about the profile, while that is open.
+    colima: Option<ColimaPage>,
     overlay: Option<Overlay>,
     /// Of the open tabs that were looked at.
     logs: BTreeMap<String, LogPane>,
@@ -91,7 +110,7 @@ pub struct Shell {
     fields_scroll: ScrollHandle,
     focus: FocusHandle,
     saving: Option<Task<()>>,
-    _following: Task<()>,
+    following: Task<()>,
     _clock: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -143,15 +162,7 @@ impl Shell {
             }),
         ];
 
-        let mut snapshots = source.snapshots.clone();
-        let following = cx.spawn(async move |this, cx| {
-            while snapshots.changed().await.is_ok() {
-                let snapshot = snapshots.borrow_and_update().clone();
-                if this.update(cx, |this, cx| this.show(snapshot, cx)).is_err() {
-                    break;
-                }
-            }
-        });
+        let following = Self::follow_snapshots(&source, cx);
         // Texts such as "3 min" go out of date on their own.
         let clock = cx.spawn(async move |this, cx| {
             loop {
@@ -186,6 +197,11 @@ impl Shell {
             busy: BTreeMap::new(),
             failed: BTreeMap::new(),
             removal: None,
+            dialog: None,
+            profiles: vec![],
+            reading_profiles: None,
+            work: BTreeMap::new(),
+            colima: None,
             overlay: None,
             logs: BTreeMap::new(),
             panes: BTreeMap::new(),
@@ -196,11 +212,12 @@ impl Shell {
             fields_scroll: ScrollHandle::new(),
             focus,
             saving: None,
-            _following: following,
+            following,
             _clock: clock,
             _subscriptions: subscriptions,
         };
         shell.show(snapshot, cx);
+        shell.read_profiles(cx);
         let scrolled = cx.weak_entity();
         shell.list.set_scroll_handler(move |_, _, cx| {
             if scrolled.update(cx, |this, cx| this.usage_soon(cx)).is_err() {
@@ -208,6 +225,19 @@ impl Shell {
             }
         });
         shell
+    }
+
+    /// Replacing the task lets go of the last profile.
+    fn follow_snapshots(source: &Source, cx: &mut Context<'_, Self>) -> Task<()> {
+        let mut snapshots = source.snapshots.clone();
+        cx.spawn(async move |this, cx| {
+            while snapshots.changed().await.is_ok() {
+                let snapshot = snapshots.borrow_and_update().clone();
+                if this.update(cx, |this, cx| this.show(snapshot, cx)).is_err() {
+                    break;
+                }
+            }
+        })
     }
 
     /// Whether the last action on this container failed.
@@ -223,7 +253,12 @@ impl Shell {
 
     fn show(&mut self, snapshot: Snapshot, cx: &mut Context<'_, Self>) {
         let was_connected = self.is_connected();
+        let changed = self.snapshot.state != snapshot.state;
         self.snapshot = snapshot;
+        self.settle_work(changed);
+        if changed && self.nav.is_at_colima() {
+            self.read_colima(cx);
+        }
         if self.is_connected() && !was_connected {
             // Their streams ended with the last connection.
             for pane in self.logs.values_mut() {
@@ -262,6 +297,11 @@ impl Shell {
 
     /// Brings what is derived from the snapshot and the place up to date.
     fn refresh(&mut self, cx: &mut Context<'_, Self>) {
+        self.sync_colima(cx);
+        if self.nav.is_at_colima() {
+            // Its shortcuts must not reach what cannot be seen.
+            self.selected = None;
+        }
         let filter = self.nav.open().filter.clone();
         let hidden = |id: &str| {
             self.container(id)
@@ -350,7 +390,7 @@ impl Shell {
             // Another profile is read only after going there.
             stop.profile != profile
                 || match &stop.place {
-                    Place::List(Filter::All) => true,
+                    Place::List(Filter::All) | Place::Colima => true,
                     Place::List(Filter::Project(name)) => projects.contains(&Some(name.clone())),
                     Place::List(Filter::NoProject) => projects.contains(&None),
                     Place::Container(tab) => ids.contains(&tab.id),
@@ -394,6 +434,10 @@ impl Shell {
 
     fn moved(&mut self, cx: &mut Context<'_, Self>) {
         self.save_soon(cx);
+        // Back and Forward can lead to another profile too.
+        if self.nav.profile() != self.snapshot.profile {
+            return self.connect(cx);
+        }
         self.refresh(cx);
     }
 
@@ -409,6 +453,11 @@ impl Shell {
             .get(self.nav.profile())
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Whether the list or a container can be seen, and not a page about the profile.
+    fn shows_containers(&self) -> bool {
+        !self.nav.is_at_colima() && self.work_in_view().is_none()
     }
 
     fn is_connected(&self) -> bool {
@@ -503,7 +552,9 @@ impl Render for Shell {
             .id("shell")
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
-                if this.removal.is_some() {
+                if this.dialog.is_some() {
+                    this.close_dialog(window, cx);
+                } else if this.removal.is_some() {
                     this.close_removal(window, cx);
                 } else if this.overlay.is_some() {
                     this.close_overlay(window, cx);
@@ -532,7 +583,9 @@ impl Render for Shell {
                 this.moved(cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
-                if let Some(id) = this.nav.active_tab().map(|tab| tab.id.clone()) {
+                if this.nav.is_at_colima() {
+                    this.close_colima(cx);
+                } else if let Some(id) = this.nav.active_tab().map(|tab| tab.id.clone()) {
                     this.nav.close(&id);
                     this.moved(cx);
                 }
@@ -564,7 +617,10 @@ impl Render for Shell {
                 this.press(action, window, cx);
             }))
             .on_action(cx.listener(|this, _: &NextButton, window, cx| {
-                this.next_button(window, cx);
+                this.step_dialog(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousButton, window, cx| {
+                this.step_dialog(false, window, cx);
             }))
             .on_action(cx.listener(|this, action: &Restart, window, cx| {
                 this.press(action, window, cx);
@@ -607,5 +663,6 @@ impl Render for Shell {
             )
             .children(self.render_overlay(cx))
             .children(self.render_removal(window, cx))
+            .children(self.render_dialog(window, cx))
     }
 }

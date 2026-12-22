@@ -25,7 +25,7 @@ A claim marked **Check first** was not tested. Test it before building on it.
 | 04  | [Container actions](04-container-actions.md)             | 3          | 03     | Done   |
 | 05  | [Search, actions and keyboard](05-keyboard.md)           | 2, 3       | 04     | Done   |
 | 06  | [Logs and stats](06-logs-stats.md)                       | 4          | 04     | Done   |
-| 07  | [Colima profiles](07-profiles.md)                        | 5          | 04     | Ready  |
+| 07  | [Colima profiles](07-profiles.md)                        | 5          | 04     | Built, not yet checked by hand |
 | 08  | [Tool check and setup](08-setup.md)                      | 5          | 07     | Ready  |
 | 09  | [Settings](09-settings.md)                               | 5          | 02     | Ready  |
 | 10  | [Volumes, images, networks](10-resources.md)             | 6          | 04     | Ready  |

@@ -7,11 +7,11 @@ use engine::{
 };
 use gpui_kit::{
     AnyElement, Context, Div, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Role,
-    assets, base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, assets,
+    component::IconName, div, prelude::FluentBuilder, px,
 };
 
-use super::{Shell, keyboard::Spot};
+use super::{Shell, dialog::frame, keyboard::Spot};
 use crate::{
     theme::Tokens,
     tree,
@@ -281,7 +281,8 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn next_button(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// The other one of the two.
+    pub(super) fn other_button(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Some(removal) = &self.removal {
             let on_cancel = removal.focus.is_focused(window);
             let next = if on_cancel {
@@ -343,81 +344,25 @@ impl Shell {
             }
         };
         let title = format!("Remove {}?", removal.names.join(", "));
-        Some(
-            div()
-                .id("dialog-back")
-                .occlude()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui_kit::black().opacity(0.45))
-                .child(
-                    div()
-                        .id("dialog")
-                        .key_context("Question")
-                        .test_support()
-                        .role(Role::AlertDialog)
-                        .aria_label(title.clone())
-                        .w(px(440.))
-                        .p(px(18.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .rounded(px(9.))
-                        .border_1()
-                        .border_color(tokens.line)
-                        .bg(tokens.pane)
-                        .shadow_lg()
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .children(body)
-                        .child(
-                            div()
-                                .pt(px(6.))
-                                .flex()
-                                .justify_end()
-                                .gap(px(8.))
-                                .child(
-                                    button("cancel", "Cancel", true, cx)
-                                        .track_focus(&removal.focus)
-                                        .map(|button| {
-                                            focused(
-                                                button,
-                                                removal.focus.is_focused(window),
-                                                &tokens,
-                                            )
-                                        })
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.close_removal(window, cx);
-                                        })),
-                                )
-                                .child(
-                                    button("confirm", "Remove", ready, cx)
-                                        .track_focus(&removal.confirm)
-                                        .map(|button| {
-                                            focused(
-                                                button,
-                                                removal.confirm.is_focused(window),
-                                                &tokens,
-                                            )
-                                        })
-                                        .text_color(tokens.bad)
-                                        .when(ready, |button| {
-                                            button.on_click(cx.listener(|this, _, window, cx| {
-                                                this.remove(window, cx);
-                                            }))
-                                        }),
-                                ),
-                        ),
-                )
-                .into_any_element(),
-        )
+        let cancel = button("cancel", "Cancel", true, cx)
+            .track_focus(&removal.focus)
+            .on_click(cx.listener(|this, _, window, cx| this.close_removal(window, cx)));
+        let confirm = button("confirm", "Remove", ready, cx)
+            .track_focus(&removal.confirm)
+            .text_color(tokens.bad)
+            .when(ready, |button| {
+                button.on_click(cx.listener(|this, _, window, cx| this.remove(window, cx)))
+            });
+        let buttons = [
+            focused(cancel, removal.focus.is_focused(window), &tokens),
+            focused(confirm, removal.confirm.is_focused(window), &tokens),
+        ];
+        Some(frame(
+            title,
+            body.into_iter().map(IntoElement::into_any_element),
+            buttons.map(IntoElement::into_any_element),
+            &tokens,
+        ))
     }
 
     /// The two buttons at the end of a container's row.

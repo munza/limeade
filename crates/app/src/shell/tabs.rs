@@ -1,6 +1,6 @@
 use gpui_kit::{
     AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Role,
+    SharedString, StatefulInteractiveElement, Styled, Window, accesskit::Role, assets,
     base::TestSupportExt, component::IconName, div, prelude::FluentBuilder, px,
 };
 
@@ -32,12 +32,18 @@ impl Render for DraggedTab {
 }
 
 impl Shell {
+    pub(super) fn close_colima(&mut self, cx: &mut Context<'_, Self>) {
+        let filter = self.nav.open().filter.clone();
+        self.go(Place::List(filter), cx);
+    }
+
     pub(super) fn render_tabs(&self, cx: &mut Context<'_, Self>) -> impl IntoElement + use<> {
         let hidden = self.saved.sidebar_hidden;
         let can_back = self.nav.can_go_back(self.exists());
         let can_forward = self.nav.can_go_forward(self.exists());
         let open = self.nav.open();
-        let list_on = open.active.is_none();
+        let colima_on = self.nav.is_at_colima();
+        let list_on = open.active.is_none() && !colima_on;
         let current = self
             .nav
             .active_tab()
@@ -56,6 +62,22 @@ impl Shell {
         ];
         for (index, tab) in open.tabs.iter().enumerate() {
             tabs.push(self.render_container_tab(index, tab, cx).into_any_element());
+        }
+        if colima_on {
+            let name = format!("Colima {}", self.nav.profile());
+            let close = icon_button("close-colima", IconName::Close, "Close tab", true, cx)
+                .size(px(18.))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_colima(cx);
+                }));
+            tabs.push(
+                Self::render_tab(open.tabs.len() + 1, Some(&name), true, cx)
+                    .child(icon(assets::IconName::Mountain))
+                    .child(name)
+                    .child(close)
+                    .into_any_element(),
+            );
         }
 
         div()

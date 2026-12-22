@@ -34,6 +34,7 @@ gpui_kit::actions!(
         OpenPort,
         CopyId,
         NextButton,
+        PreviousButton,
         OpenLogs,
         FilterLogs,
         FollowLogs,
@@ -173,8 +174,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
     .shown("Esc"),
     Shortcut::new(
         "Other button of a dialog",
-        &["tab", "shift-tab", "left", "right"],
-        |_| Box::new(NextButton),
+        &["tab", "shift-tab", "right", "left", "down", "up"],
+        |index| {
+            if index % 2 == 0 {
+                Box::new(NextButton)
+            } else {
+                Box::new(PreviousButton)
+            }
+        },
     )
     .in_reach(Reach::Dialog)
     .shown("⇥"),

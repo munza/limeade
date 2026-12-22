@@ -77,3 +77,15 @@ CPUs, memory (GB) and disk. Changes wait until **Restart to apply**, or **Save**
 - Works when opened from Finder.
 - Two programs that start one profile at the same time run `colima start` once.
 - By hand, with the user's agreement: create, start, stop and delete a throwaway profile, both with and without its data. The user's Docker context is the same afterwards.
+
+## As built
+
+- **Steps:** Colima downloads Linux inside the step that creates the virtual machine, so that step is called "Download Linux and create the virtual machine". Restart has a step for the stop before the other four.
+- **The menu** shows how many containers run and the memory the machine has, not what it uses: reading use would open a stream per container in every profile. It is read when the window opens, when the menu or the new profile form opens, and after a change.
+- **Colima holds the lock itself** and writes to `~/.config/colima-gui/logs/profile-<name>.log`, so a start goes on when the app or terminal closes. **If the app closes between the stop and the start of a restart, the start does not follow.**
+- After Colima is done, the page stays until the window's own connection says the same, for at most 10 seconds.
+- A first start that fails is started again, not created again, if Colima already made the profile.
+- **Open tools** waits for 08. Until then a missing tool shows its cause and **Try again**.
+- The app opens on the profile it was closed on.
+
+**Not checked yet:** creating, starting, stopping and deleting a throwaway profile by hand, with and without its data, and the Docker context after it. This needs the user's agreement. Keep data is therefore only known from Colima's source.

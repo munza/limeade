@@ -1,6 +1,12 @@
 //! A window with made-up containers.
 
-use std::{cell::RefCell, future::ready, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    future::ready,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
 use colima_gui::{
     actions,
@@ -10,8 +16,10 @@ use colima_gui::{
 };
 use engine::{
     Action, Config, Confirmed, Container, ContainerDetails, ContainerState, Engine, EngineError,
-    Group, Health, HostEnv, LogLine, LogStream, LogUpdate, Loop, Outcome, Plan, Port, ProfileState,
-    Reading, Secret, Snapshot, Stats, Target, Variable,
+    ErrorCode, Group, Health, HostEnv, LogLine, LogStream, LogUpdate, Loop, NewProfile, Outcome,
+    Plan, Port, Profile, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview,
+    ProfilePlan, ProfileState, Progress, Reading, Secret, Sizes, Snapshot, Stats, Target, Variable,
+    Volumes,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, Size, Task, WindowBounds,
@@ -115,10 +123,12 @@ fn details() -> Result<ContainerDetails, EngineError> {
 /// The containers that are read, and where the readings go.
 type StatsSender = (Vec<String>, mpsc::Sender<Reading>);
 type LogSender = mpsc::Sender<Result<LogUpdate, EngineError>>;
+/// A profile that the window went to, and what tells the window about it.
+type Switched = (String, watch::Sender<Snapshot>);
 type Acting = (Vec<Target>, mpsc::Sender<Outcome>);
 
 /// Takes the engine's place: notes what is asked, and answers when the test says so.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Fake {
     pub(crate) asked: Rc<RefCell<Vec<String>>>,
     /// Actions that wait for their outcomes.
@@ -127,6 +137,56 @@ pub(crate) struct Fake {
     /// Open logs, by container.
     pub(crate) logs: Rc<RefCell<Vec<(String, LogSender)>>>,
     pub(crate) stats: Rc<RefCell<Vec<StatsSender>>>,
+    /// The profiles that the window went to, with what they send.
+    pub(crate) switched: Rc<RefCell<Vec<Switched>>>,
+    /// Starts, stops and deletes that go on.
+    pub(crate) working: Rc<RefCell<Vec<mpsc::Sender<Progress>>>>,
+    /// The names and whether they run.
+    pub(crate) profiles: Rc<RefCell<Vec<(String, bool)>>>,
+    pub(crate) waiting: Rc<Cell<Sizes>>,
+    pub(crate) loses_data: Rc<Cell<bool>>,
+}
+
+impl Default for Fake {
+    fn default() -> Self {
+        let profiles = [("default", true), ("sandbox", false)];
+        Self {
+            asked: Rc::default(),
+            acting: Rc::default(),
+            token: Rc::default(),
+            logs: Rc::default(),
+            stats: Rc::default(),
+            switched: Rc::default(),
+            working: Rc::default(),
+            profiles: Rc::new(RefCell::new(
+                profiles.map(|(name, up)| (name.to_owned(), up)).into(),
+            )),
+            waiting: Rc::default(),
+            loses_data: Rc::default(),
+        }
+    }
+}
+
+pub(crate) fn error(code: ErrorCode, message: &str, cause: &str) -> EngineError {
+    EngineError {
+        code,
+        message: message.into(),
+        cause: Some(cause.into()),
+        fix: None,
+        raw: None,
+    }
+}
+
+fn profile(name: &str, up: bool) -> Profile {
+    Profile {
+        name: name.into(),
+        status: if up { "Running" } else { "Stopped" }.into(),
+        arch: "aarch64".into(),
+        cpus: 4,
+        memory: 8 << 30,
+        disk: 100 << 30,
+        runtime: "docker".into(),
+    }
 }
 
 impl Backend for Fake {
@@ -183,6 +243,86 @@ impl Backend for Fake {
             Confirmed::Changed(plan)
         })))
     }
+
+    fn switch(&self, profile: &str) -> watch::Receiver<Snapshot> {
+        let (send, receive) = watch::channel(Snapshot {
+            profile: profile.into(),
+            state: ProfileState::Connecting,
+            taken_at: None,
+            containers: Arc::from([]),
+        });
+        self.switched.borrow_mut().push((profile.into(), send));
+        receive
+    }
+
+    fn profiles(&self) -> Answer<Vec<ProfileOverview>> {
+        let all = self.profiles.borrow();
+        let all = all.iter().map(|(name, up)| ProfileOverview {
+            profile: profile(name, *up),
+            running: up.then_some(3),
+        });
+        Box::pin(ready(Ok(all.collect())))
+    }
+
+    fn profile(&self, name: &str) -> Answer<ProfileInfo> {
+        let all = self.profiles.borrow();
+        let found = all.iter().find(|(other, _)| other == name);
+        Box::pin(ready(match found {
+            Some((_, up)) => Ok(ProfileInfo {
+                profile: profile(name, *up),
+                waiting: self.waiting.get(),
+                socket: up.then(|| format!("/nonexistent/.colima/{name}/docker.sock").into()),
+                is_only: all.len() == 1,
+            }),
+            None => Err(error(ErrorCode::NoSuchProfile, "There is none", "gone")),
+        }))
+    }
+
+    fn start_profile(
+        &self,
+        name: &str,
+        sizes: Sizes,
+        force_stop: bool,
+    ) -> Answer<mpsc::Receiver<Progress>> {
+        self.note(format!("start {name} {} {force_stop}", text(sizes)));
+        Box::pin(ready(Ok(self.work())))
+    }
+
+    fn create_profile(&self, new: NewProfile) -> Answer<mpsc::Receiver<Progress>> {
+        let sizes = text(new.sizes);
+        self.note(format!("create {} {sizes} {:?}", new.name, new.processor));
+        Box::pin(ready(Ok(self.work())))
+    }
+
+    fn plan_profile(&self, _: &str, change: ProfileChange) -> Answer<ProfilePlan> {
+        Box::pin(ready(Ok(self.profile_plan(&change))))
+    }
+
+    fn change_profile(
+        &self,
+        name: &str,
+        change: ProfileChange,
+        token: String,
+    ) -> Answer<ProfileConfirmed> {
+        let what = match &change {
+            ProfileChange::Stop => "stop".to_owned(),
+            ProfileChange::Restart(sizes) => format!("restart {}", text(*sizes)),
+            ProfileChange::Delete(data) => format!("delete {data:?}"),
+        };
+        self.note(format!("{name} {what}"));
+        let plan = self.profile_plan(&change);
+        Box::pin(ready(Ok(if plan.token == token {
+            ProfileConfirmed::Started(self.work())
+        } else {
+            ProfileConfirmed::Changed(plan)
+        })))
+    }
+
+    fn save_sizes(&self, name: &str, sizes: Sizes) -> Answer<()> {
+        self.note(format!("save {name} {}", text(sizes)));
+        self.waiting.set(sizes);
+        Box::pin(ready(Ok(())))
+    }
 }
 
 /// Lines as a program writes them, one a second.
@@ -208,7 +348,42 @@ pub(crate) fn reading(id: &str, cpu_percent: f64, megabytes: u64) -> Reading {
     }
 }
 
+fn text(sizes: Sizes) -> String {
+    let part = |size: Option<u32>| size.map_or("-".to_owned(), |size| size.to_string());
+    [sizes.cpus, sizes.memory, sizes.disk].map(part).join("/")
+}
+
 impl Fake {
+    fn note(&self, what: String) {
+        self.asked.borrow_mut().push(what);
+    }
+
+    fn work(&self) -> mpsc::Receiver<Progress> {
+        let (send, receive) = mpsc::channel(64);
+        self.working.borrow_mut().push(send);
+        receive
+    }
+
+    fn profile_plan(&self, change: &ProfileChange) -> ProfilePlan {
+        let target = |name: &str| Target {
+            id: name.into(),
+            name: name.into(),
+        };
+        let kind = match change {
+            ProfileChange::Delete(engine::Data::Delete { .. }) => "all",
+            _ => "some",
+        };
+        ProfilePlan {
+            running: Some(["shop-server-1", "shop-db-1"].map(target).into()),
+            volumes: Some(Volumes {
+                count: 7,
+                size: Some(3 << 30),
+            }),
+            can_keep_data: !self.loses_data.get(),
+            token: format!("{kind} {}", self.token.borrow()),
+        }
+    }
+
     fn plan(&self, ids: Vec<String>) -> Plan {
         let target = |id: String| Target {
             name: id.clone(),

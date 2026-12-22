@@ -13,7 +13,8 @@ mod window {
         shell::Shell,
     };
     use engine::{
-        Container, ContainerState, Ended, EngineError, LogUpdate, Outcome, ProfileState, Snapshot,
+        Container, ContainerState, Ended, EngineError, ErrorCode, LogUpdate, Outcome, ProfileState,
+        Progress, Sizes, Snapshot, Step,
     };
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, point, px, size,
@@ -21,7 +22,7 @@ mod window {
     };
     use tokio::sync::watch;
 
-    use crate::common::{Fake, container, containers, lines, open, reading, snapshot};
+    use crate::common::{Fake, container, containers, error, lines, open, reading, snapshot};
 
     struct Opened<'a> {
         window: AnyWindowHandle,
@@ -98,6 +99,344 @@ mod window {
 
     fn project(name: &str) -> Place {
         Place::List(Filter::Project(name.into()))
+    }
+
+    /// Steps of a start, stop or delete that goes on.
+    fn step(app: &mut Opened<'_>, progress: Vec<Progress>) {
+        let send = app.fake.working.borrow().last().cloned().unwrap();
+        for one in progress {
+            send.try_send(one).unwrap();
+        }
+        app.cx.run_until_parked();
+    }
+
+    fn state(app: &mut Opened<'_>, profile: &str, state: ProfileState) {
+        let containers = if state == ProfileState::Connected {
+            containers()
+        } else {
+            vec![]
+        };
+        let new = Snapshot {
+            profile: profile.into(),
+            state,
+            ..snapshot(containers)
+        };
+        let switched = app.fake.switched.borrow();
+        match switched.last() {
+            Some((_, send)) => drop(send.send_replace(new)),
+            None => drop(app.send.send_replace(new)),
+        }
+        drop(switched);
+        app.cx.run_until_parked();
+    }
+
+    fn asked(app: &Opened<'_>) -> Vec<String> {
+        std::mem::take(&mut app.fake.asked.borrow_mut())
+    }
+
+    fn failed(message: &str, code: ErrorCode) -> Vec<Progress> {
+        vec![Progress::Ended(Err(error(code, message, "the last line")))]
+    }
+
+    #[gpui_kit::test]
+    fn each_profile_keeps_its_own_place(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        app.click("Colima default, Running");
+        assert!(app.shows("default, 5 running, 8 GB"));
+        app.click("sandbox, Stopped");
+        assert_eq!(app.fake.switched.borrow()[0].0, "sandbox");
+        assert_eq!(app.here(), Place::List(Filter::All));
+        assert!(!app.shows("shop-server-1"));
+        state(&mut app, "sandbox", ProfileState::Stopped);
+        assert!(app.shows("sandbox is stopped"));
+
+        app.press("cmd-[");
+        assert_eq!(app.fake.switched.borrow()[1].0, "default");
+        state(&mut app, "default", ProfileState::Connected);
+        assert!(matches!(app.here(), Place::Container(_)));
+        // The keys work in the menu too, and Esc closes it.
+        app.click("Colima default, Running");
+        app.press("escape");
+        assert!(!app.shows("Colima profiles"));
+        app.click("Colima default, Running");
+        app.press("down");
+        app.press("enter");
+        assert_eq!(app.fake.switched.borrow()[2].0, "sandbox");
+        assert!(asked(&app).is_empty(), "going there changes nothing");
+    }
+
+    #[gpui_kit::test]
+    fn a_start_shows_its_steps(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        state(&mut app, "default", ProfileState::Stopped);
+        app.click("Start default");
+        assert_eq!(asked(&app), ["start default -/-/- false"]);
+        assert!(app.shows("Starting default"));
+        assert!(!app.shows("Start default"), "one at a time");
+        // Without a known text, the log is all there is.
+        step(&mut app, vec![Progress::Line("something new".into())]);
+        assert!(app.shows("Log"));
+        step(&mut app, vec![Progress::Step(Step::Settings)]);
+        assert!(!app.shows("Log"));
+        step(&mut app, vec![Progress::Step(Step::Docker)]);
+        assert!(app.shows("Start the virtual machine, done"));
+        assert!(app.shows("Start Docker, now"));
+        assert!(app.shows("Connect, waiting"));
+        app.click("Show log");
+        assert!(app.shows("Log"));
+        // Colima is done, and the window waits for its own connection.
+        step(&mut app, vec![Progress::Ended(Ok(()))]);
+        assert_eq!(asked(&app), ["retry"]);
+        assert!(app.shows("Starting default"));
+        state(&mut app, "default", ProfileState::Connected);
+        assert!(app.shows("shop-server-1"));
+    }
+
+    #[gpui_kit::test]
+    fn does_not_wait_forever_for_a_connection(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        state(&mut app, "default", ProfileState::Stopped);
+        app.click("Start default");
+        step(&mut app, vec![Progress::Ended(Ok(()))]);
+        app.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(11));
+        app.cx.run_until_parked();
+        assert!(app.shows("default is stopped"));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_start_says_why_and_what_to_do(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        state(&mut app, "default", ProfileState::Stopped);
+        app.click("Start default");
+        step(
+            &mut app,
+            vec![
+                Progress::Step(Step::Machine),
+                Progress::Line("fatal".into()),
+            ],
+        );
+        step(&mut app, failed("It broke", ErrorCode::ColimaFailed));
+        assert!(app.shows("default did not start"));
+        assert!(app.shows("Start the virtual machine, failed"));
+        assert!(app.shows("It broke"));
+        assert!(app.shows("Log"), "it opens on its own");
+        assert!(!app.shows("Force stop and try again"));
+        app.click("Copy log");
+        let copied = app.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("fatal"));
+
+        app.click("Try again");
+        step(
+            &mut app,
+            failed("The disk is locked", ErrorCode::DiskLocked),
+        );
+        app.click("Force stop and try again");
+        step(&mut app, failed("Another runtime", ErrorCode::WrongRuntime));
+        assert!(!app.shows("Try again"));
+        assert_eq!(
+            asked(&app),
+            [
+                "start default -/-/- false",
+                "start default -/-/- false",
+                "start default -/-/- true",
+            ],
+        );
+        // The settings may be the way out, and the failure stays until it is over.
+        app.click("Settings");
+        assert!(app.shows("default is stopped"));
+        app.press("cmd-w");
+        assert!(app.shows("default did not start"));
+        state(&mut app, "default", ProfileState::Connected);
+        assert!(app.shows("shop-server-1"), "someone else started it");
+    }
+
+    #[gpui_kit::test]
+    fn stopping_asks_first_and_shows_a_changed_plan(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Colima default, Running");
+        app.click("Settings for default");
+        assert_eq!(app.here(), Place::Colima);
+        app.click("Stop");
+        assert!(app.shows("Stop default?"));
+        // Cancel has the focus.
+        app.press("enter");
+        assert!(!app.shows("Stop default?"));
+        app.click("Stop");
+        *app.fake.token.borrow_mut() = "new".into();
+        app.click("Stop default");
+        assert!(app.shows("Stop default?"), "it asks again");
+        app.click("Stop default");
+        assert_eq!(asked(&app), ["default stop", "default stop"]);
+        assert!(app.shows("Stopping default"));
+        step(
+            &mut app,
+            vec![Progress::Step(Step::Stop), Progress::Ended(Ok(()))],
+        );
+        state(&mut app, "default", ProfileState::Stopped);
+        assert!(app.shows("Start default"));
+    }
+
+    #[gpui_kit::test]
+    fn sizes_wait_for_a_restart_or_a_start(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.shell.update(app.cx, |_, cx| cx.notify());
+        app.click("Colima default, Running");
+        app.click("Settings for default");
+        assert!(!app.shows("Restart to apply"));
+        app.click("Less disk");
+        assert!(!app.shows("Restart to apply"), "a disk only grows");
+        app.click("More memory");
+        app.click("Restart to apply");
+        app.click("Restart default");
+        assert_eq!(asked(&app), ["default restart -/9/-"]);
+        step(&mut app, vec![Progress::Ended(Ok(()))]);
+        assert!(!app.shows("Restart to apply"));
+
+        state(&mut app, "default", ProfileState::Stopped);
+        app.click("More disk");
+        app.click("Save");
+        assert_eq!(asked(&app), ["save default -/-/110"]);
+        assert!(!app.shows("Save"));
+        app.click("Discard");
+        assert_eq!(asked(&app), ["save default -/-/-"]);
+        assert!(!app.shows("Discard"));
+    }
+
+    #[gpui_kit::test]
+    fn a_size_that_was_put_back_is_passed_on(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.fake.waiting.set(Sizes {
+            cpus: Some(3),
+            memory: Some(9),
+            disk: None,
+        });
+        app.click("Colima default, Running");
+        app.click("Settings for default");
+        app.click("More CPUs");
+        app.click("Restart to apply");
+        app.click("Restart default");
+        assert_eq!(asked(&app), ["default restart 4/9/-"]);
+    }
+
+    #[gpui_kit::test]
+    fn creates_a_profile_and_goes_to_it(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("Colima default, Running");
+        app.click("New profile");
+        app.press("enter");
+        for wrong in ["sandbox", "Work", "a b"] {
+            app.write(wrong);
+            app.click("Create and start");
+            assert!(asked(&app).is_empty(), "{wrong}");
+            app.click("Name");
+            app.press("cmd-a");
+        }
+        app.write("work");
+        app.click("More CPUs");
+        app.click("Intel");
+        app.click("Create and start");
+        assert_eq!(asked(&app), ["create work 3/4/60 Intel"]);
+        assert_eq!(app.fake.switched.borrow()[0].0, "work");
+        assert!(app.shows("Creating work"));
+
+        // The first start fails after Colima made it, so it is started from now on.
+        app.fake.profiles.borrow_mut().push(("work".into(), false));
+        step(&mut app, failed("No network", ErrorCode::NoNetwork));
+        app.click("Colima work, Did not start");
+        assert!(app.shows("work, Did not start"));
+        app.press("escape");
+        app.click("Try again");
+        assert_eq!(asked(&app), ["start work 3/4/60 false"]);
+    }
+
+    fn deletes(app: &mut Opened<'_>) {
+        app.click("Colima default, Running");
+        app.click("Settings for default");
+        app.click("Delete default");
+        assert!(app.shows("Delete default?"));
+    }
+
+    #[gpui_kit::test]
+    fn deleting_keeps_the_data_and_goes_elsewhere(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        deletes(&mut app);
+        app.act(|window, cx| {
+            // The button of the dialog, over the one of the page.
+            let at = window.find("confirm").bounds().center();
+            window.drag(at, at, cx);
+        });
+        assert_eq!(asked(&app), ["default delete Keep"]);
+        app.fake.profiles.borrow_mut().remove(0);
+        step(&mut app, vec![Progress::Ended(Ok(()))]);
+        assert_eq!(app.fake.switched.borrow()[0].0, "sandbox");
+        assert!(app.shows("default was deleted"));
+        // There is no way back to what is gone.
+        app.press("cmd-[");
+        assert_eq!(app.fake.switched.borrow().len(), 1);
+        app.click("Colima sandbox, Connecting");
+        app.click("Settings for sandbox");
+        app.click("Delete sandbox");
+        assert!(!app.shows("Delete sandbox?"), "the last one stays");
+    }
+
+    #[gpui_kit::test]
+    fn deleting_data_needs_the_name(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        // Its data cannot outlive it, so there is no choice.
+        app.fake.loses_data.set(true);
+        deletes(&mut app);
+        assert!(!app.shows("Keep data"));
+        let confirm = |app: &mut Opened<'_>| {
+            app.act(|window, cx| {
+                let at = window.find("confirm").bounds().center();
+                window.drag(at, at, cx);
+            });
+        };
+        confirm(&mut app);
+        assert!(asked(&app).is_empty());
+        app.click("Type default to confirm");
+        app.write("defaul");
+        confirm(&mut app);
+        assert!(asked(&app).is_empty());
+        app.click("Type default to confirm");
+        app.press("end");
+        app.write("t");
+        confirm(&mut app);
+        assert_eq!(
+            asked(&app),
+            ["default delete Delete { typed_name: \"default\" }"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_page_keeps_the_keys_from_the_list(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-server-1");
+        app.click("Colima default, Running");
+        app.click("Settings for default");
+        for key in ["cmd-.", "cmd-r", "cmd-backspace", "down", "enter"] {
+            app.press(key);
+        }
+        assert!(asked(&app).is_empty());
+        assert!(!app.shows("Remove shop-server-1?"));
+    }
+
+    #[gpui_kit::test]
+    fn a_lost_profile_can_be_restarted(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        let since = time::OffsetDateTime::now_utc();
+        app.send
+            .send_modify(|snapshot| snapshot.state = ProfileState::Lost { since });
+        app.cx.run_until_parked();
+        app.click("Restart default");
+        assert!(app.shows("Restart default?"));
+        app.press("tab");
+        app.press("enter");
+        assert_eq!(asked(&app), ["default restart -/-/-"]);
+        assert!(app.shows("Restarting default"));
     }
 
     #[gpui_kit::test]

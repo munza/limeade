@@ -13,6 +13,8 @@ use crate::nav::{Filter, Nav, Open, Tab};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
+    /// The one that was open.
+    pub profile: Option<String>,
     pub window: Option<WindowSize>,
     pub sidebar_width: Option<f32>,
     pub sidebar_hidden: bool,
@@ -73,6 +75,7 @@ impl Saved {
             tabs: saved.tabs.clone(),
             active: saved.active.clone(),
             filter: saved.filter.clone(),
+            colima: false,
         };
         self.profiles
             .iter()
@@ -98,6 +101,7 @@ impl Saved {
             };
             (name.clone(), profile)
         };
+        self.profile = Some(nav.profile().to_owned());
         self.profiles = nav.all().iter().map(saved).collect();
     }
 }

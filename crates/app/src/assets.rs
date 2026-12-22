@@ -7,7 +7,7 @@ use gpui_kit::{
     assets::{Assets, icon_assets},
 };
 
-icon_assets!(MoreIcons, [Trash]);
+icon_assets!(MoreIcons, [Mountain, Trash]);
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AppAssets;
