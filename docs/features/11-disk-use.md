@@ -42,4 +42,4 @@
 - When Linux is on the same disk, the **Other** row says so.
 - Only Docker with API 1.52 or later gives these sums. An older one gets "This version of Docker does not say what it uses", with what to do.
 - **Review** is a place of its own, so Back returns to it. It holds for one section only. `⌘K` has it too, and **Disk use of …** opens the page at this part.
-- `colimactl disk --json` leaves out the `other` part when the disk itself could not be read.
+- `limeade disk --json` leaves out the `other` part when the disk itself could not be read.

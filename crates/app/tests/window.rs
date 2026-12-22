@@ -7,12 +7,6 @@ mod common;
 mod window {
     use std::path::PathBuf;
 
-    use colima_gui::{
-        nav::{Filter, Place},
-        saved::Saved,
-        shell::Shell,
-        theme::Tokens,
-    };
     use engine::{
         ComposeEnd, ComposeProgress, Container, ContainerState, Ended, EngineError, ErrorCode,
         InstallProgress, InstallStep, LogUpdate, Outcome, ProfileState, Progress, ResourceKind,
@@ -21,6 +15,12 @@ mod window {
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, point, px, size,
         test::{TestQueryExt, TestWindowExt},
+    };
+    use limeade_app::{
+        nav::{Filter, Place},
+        saved::Saved,
+        shell::Shell,
+        theme::Tokens,
     };
     use tokio::sync::watch;
 

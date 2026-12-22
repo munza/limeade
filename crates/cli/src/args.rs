@@ -8,13 +8,13 @@ use crate::{profile::ProfileCommand, resources::ResourceArgs, tools::ToolsComman
 ///
 /// Containers are named by their name, by project/service, or by the start of their ID.
 #[derive(Debug, Parser)]
-#[command(name = "colimactl", version)]
+#[command(name = "limeade", version)]
 pub(crate) struct Args {
     /// The Colima profile to read. The Docker context is never used or changed.
     #[arg(
         long,
         global = true,
-        env = "COLIMACTL_PROFILE",
+        env = "LIMEADE_PROFILE",
         default_value = "default"
     )]
     pub(crate) profile: String,

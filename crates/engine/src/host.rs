@@ -124,7 +124,7 @@ impl Host {
                 .clone()
                 .unwrap_or_else(|| env.home.join(".docker")),
             colima_home: colima_home(config, env),
-            files: env.home.join(".config/colima-gui"),
+            files: env.home.join(".config/limeade"),
             path: env::join_paths(&unique).unwrap_or_default(),
         }
     }

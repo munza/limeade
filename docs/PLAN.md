@@ -1,4 +1,4 @@
-# colima-gui: implementation plan
+# limeade: implementation plan
 
 ## Goal
 
@@ -27,7 +27,7 @@ A terminal UI (TUI) and AI agent workflows come later, on the same engine.
 ## Architecture
 
 ```text
-crates/app (GPUI)     crates/cli (colimactl)     later: crates/tui
+crates/app (GPUI)     crates/cli (limeade)     later: crates/tui
         \                     |                     /
          Command and result, Snapshot, log batches
                               |
@@ -60,7 +60,7 @@ The CLI still comes **first after the engine**. It proves the engine without any
 
 The app, the CLI and an agent can run together, so a check inside one process is not enough.
 
-- **Locks:** one start, stop, settings change or delete per profile, and one Compose run per project, each through a lock file in `~/.config/colima-gui/locks/`. The system releases it if the process dies. A second caller gets "busy", with what is running, and does not wait.
+- **Locks:** one start, stop, settings change or delete per profile, and one Compose run per project, each through a lock file in `~/.config/limeade/locks/`. The system releases it if the process dies. A second caller gets "busy", with what is running, and does not wait.
 - **Shared data:** `projects.toml` (remembered Compose projects) and `profiles.toml` (settings waiting for the next start) belong to `engine`. They are written under a lock, through a temporary file and a rename.
 - **App data:** `state.toml` holds only the app's window, tabs and folds.
 - Colima or Docker run by hand takes no lock. The fresh read before each delete covers that.
@@ -78,7 +78,7 @@ So the engine looks in our config, then the environment, then known locations, a
 
 All programs read the same file. Only the app writes it: from Settings, and when a folder with the tools is chosen. It keeps comments and keys that it does not know.
 
-`~/.config/colima-gui/config.toml`, optional:
+`~/.config/limeade/config.toml`, optional:
 
 ```toml
 colima_home = "~/.config/colima"
@@ -102,7 +102,7 @@ Compose projects group by their `com.docker.compose.project` label. A project na
 
 ## CLI and agents
 
-The program is `colimactl`, a name that may still change before the first release. The full contract is in `docs/features/13-cli.md`.
+The program is `limeade`. The app is Limeade too, and `limeade-app` starts it from a terminal. The full contract is in `docs/features/13-cli.md`.
 
 - **It adds to `docker`, it does not copy it.** It has commands only where the engine knows more: projects and worktrees, loops, safe removal, disk use, profiles.
 - **Stable JSON:** `--json` gives a versioned result, errors have fixed codes, and the exit code tells failure from "needs confirmation".

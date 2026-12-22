@@ -1,5 +1,5 @@
 [package]
-name = "colima-gui"
+name = "limeade-app"
 description = "GPUI desktop app for Colima"
 version.workspace = true
 edition.workspace = true

@@ -1,4 +1,4 @@
-//! `colimactl up`, `down` and `forget`. Compose's own output goes to stderr.
+//! `limeade up`, `down` and `forget`. Compose's own output goes to stderr.
 
 use std::io::{self, Write};
 

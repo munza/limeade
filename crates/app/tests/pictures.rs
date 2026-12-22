@@ -11,7 +11,6 @@ mod common;
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use colima_gui::{saved::Saved, settings::Settings, theme::Tokens};
 use engine::{
     ComposeEnd, ComposeProgress, Ended, ErrorCode, LogUpdate, ProfileState, Progress, Step, Tool,
 };
@@ -19,6 +18,7 @@ use gpui_kit::{
     HeadlessAppContext, WindowAppearance, px, size,
     test::{TestQueryExt, TestWindowExt},
 };
+use limeade_app::{saved::Saved, settings::Settings, theme::Tokens};
 use tokio::sync::watch;
 
 use common::Fake;
@@ -373,7 +373,7 @@ fn main() {
     for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
-            Arc::new(colima_gui::assets::AppAssets),
+            Arc::new(limeade_app::assets::AppAssets),
             gpui_kit::platform::current_headless_renderer,
         );
         let mut snapshot = common::snapshot(common::containers());

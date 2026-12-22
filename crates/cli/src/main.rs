@@ -1,4 +1,4 @@
-//! `colimactl`: what the engine knows, for people, scripts and AI agents.
+//! `limeade`: what the engine knows, for people, scripts and AI agents.
 //!
 //! The output contract is in `docs/features/13-cli.md`.
 

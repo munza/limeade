@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 gpui_kit::actions!(
-    colima_gui,
+    limeade_app,
     [
         Quit,
         Search,
@@ -51,7 +51,7 @@ gpui_kit::actions!(
 
 /// Goes to a tab by its place in the bar, from 1. The list is the first one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, gpui_kit::Action)]
-#[action(namespace = colima_gui, no_json)]
+#[action(namespace = limeade_app, no_json)]
 pub struct GoToTab(pub usize);
 
 /// Where a shortcut works. Nothing in the window reacts while a dialog is over it.
@@ -250,7 +250,7 @@ pub fn init(cx: &mut App) {
         }
     }
     cx.set_menus([
-        Menu::new("Colima").items([
+        Menu::new("Limeade").items([
             MenuItem::action("Settings…", ShowSettings),
             MenuItem::separator(),
             MenuItem::action("Quit", Quit),

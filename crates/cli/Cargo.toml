@@ -1,5 +1,5 @@
 [package]
-name = "colimactl"
+name = "limeade"
 description = "Command line tool for Colima, for people, scripts and AI agents"
 version.workspace = true
 edition.workspace = true

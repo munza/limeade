@@ -1,4 +1,4 @@
-//! `colimactl volumes`, `images` and `networks`.
+//! `limeade volumes`, `images` and `networks`.
 
 use clap::{Args as ClapArgs, Subcommand};
 use engine::{

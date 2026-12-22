@@ -25,7 +25,7 @@ mod live {
         );
         // `ps` remembers projects in the home folder, and the user's own is not for tests.
         let own = FakeColima::new();
-        let mut ps = Command::new(env!("CARGO_BIN_EXE_colimactl"));
+        let mut ps = Command::new(env!("CARGO_BIN_EXE_limeade"));
         ps.args(["ps", "--json"]);
         ps.env("HOME", own.home()).env("COLIMA_HOME", real);
         let shown = stdout(&mut ps);

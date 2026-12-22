@@ -18,7 +18,7 @@ impl Failure {
     pub(crate) fn internal(error: &impl Display) -> Self {
         Self {
             code: "internal",
-            message: "colimactl could not start".into(),
+            message: "limeade could not start".into(),
             cause: Some(error.to_string()),
             fix: None,
             exit: 1,
@@ -72,7 +72,7 @@ impl Failure {
             4,
             "Nothing was deleted, because this deletes data".into(),
             &format!(
-                "Ask the user to run this in a terminal: colimactl --profile {profile} {command}"
+                "Ask the user to run this in a terminal: limeade --profile {profile} {command}"
             ),
         )
     }

@@ -1,6 +1,6 @@
 # 13 Command line tool
 
-**Goal:** `colimactl` shows what the engine knows, for people, scripts and AI agents, and proves the engine before any UI exists.
+**Goal:** `limeade` shows what the engine knows, for people, scripts and AI agents, and proves the engine before any UI exists.
 
 **Design:** `PLAN.md`, Architecture, and CLI and agents.
 
@@ -26,7 +26,7 @@ This feature builds the program, the output contract and the commands that only 
 | `disk`                          | Disk use by kind                                              | 11       |
 | `up`, `down`, `forget`          | Result, with Compose's output on stderr                       | 12       |
 
-- **Profile:** `--profile`, then `COLIMACTL_PROFILE`, then `default`. It never follows or changes the Docker context. Every result names the profile it used.
+- **Profile:** `--profile`, then `LIMEADE_PROFILE`, then `default`. It never follows or changes the Docker context. Every result names the profile it used.
 - **Container:** an exact name, `project/service`, or the start of an ID. If several match, list them and do nothing.
 - `--problems` keeps containers that loop, may loop, are unhealthy, or exited with an error.
 - `status` answers a question, so a stopped profile or a missing tool is a result with exit code 0. Every other command needs a running profile, except `profiles`, and exits with 3 without one.
@@ -75,9 +75,9 @@ For `rm`, `down`, and profile `stop`, `restart` and `delete`. `rm` has it. The p
 
 ## Building it
 
-- `crates/cli`, program `colimactl`, with `clap`. It depends on `engine` and never on GPUI.
+- `crates/cli`, program `limeade`, with `clap`. It depends on `engine` and never on GPUI.
 - `just cli <args>` runs it. `just gate` covers it, as it covers the whole workspace.
-- The name `colimactl` was free in Homebrew and nixpkgs on 2026-12-22.
+- The name `limeade` was free in Homebrew, npm and crates.io on 2026-12-23. Before that the program was `colimactl` and the project `colima-gui`.
 
 ## Not now
 
@@ -85,8 +85,8 @@ An MCP server, a background service, shell completion, and commands that only re
 
 ## Acceptance
 
-- `just live`: `colimactl ps --json` lists the same IDs as `docker ps -a`.
+- `just live`: `limeade ps --json` lists the same IDs as `docker ps -a`.
 - Tests run the real program against the fake API and cover each exit code that has a command so far, JSON for success and failure, a closed pipe, and a stopped profile.
 - With no terminal, no command waits for input.
 - An environment value never appears in any output, also not in an error. A test uses a marked value.
-- `cargo tree -p colimactl` has no GPUI crate.
+- `cargo tree -p limeade` has no GPUI crate.

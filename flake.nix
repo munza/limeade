@@ -1,5 +1,5 @@
 {
-  description = "Rust toolchain and tools for colima-gui";
+  description = "Rust toolchain and tools for limeade";
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     rust-overlay = {

@@ -68,6 +68,6 @@ No container carries the project's labels any more, so the engine remembers them
 - An up or down that starts from `⌘K` or a tab goes to the project, where its output is. If it fails while the user is elsewhere, a message says so. A successful one folds its output.
 - Another program that works on the project is seen only when pressing a button: it says "Another up of shop is still going on".
 - **Shell:** the script waits for Return if Docker could not start a shell, because some terminals close at once. iTerm and Terminal open the script; the others get it as an argument of a new instance, and only that form of their command line was tested, not each terminal.
-- `colimactl up`: `⌃C` cancels, as **Cancel** does. If it fails, `data.done` is `null` and `data.warnings` is still there. `projects` also lists those that are down, and has `missing_files`.
+- `limeade up`: `⌃C` cancels, as **Cancel** does. If it fails, `data.done` is `null` and `data.warnings` is still there. `projects` also lists those that are down, and has `missing_files`.
 - **Rex** is known too. It cannot open a file, so its own program runs the script, in a session named `containers`, and then shows that session.
 - The arrow beside **Open shell** lists the installed terminals, for this one time. `⌘K` has them too.

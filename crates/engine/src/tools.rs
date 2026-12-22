@@ -507,7 +507,7 @@ mod tests {
             fake.add(tool);
             std::fs::rename(fake.bin().join(tool), elsewhere.join(tool)).unwrap();
         }
-        let path = fake.home().join(".config/colima-gui/config.toml");
+        let path = fake.home().join(".config/limeade/config.toml");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "# mine\ntheme = \"dark\"\n").unwrap();
         let tools = engine.use_folder(&elsewhere).await.unwrap();

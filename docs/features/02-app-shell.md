@@ -18,7 +18,7 @@
 
 ## Shared with the CLI
 
-Grouping, nesting, status and sort order are in `engine::model`. History, tabs, folds and widths are in `app`. This feature also adds the worktree's `parent` and `ticket` to `colimactl ps` and `colimactl projects`.
+Grouping, nesting, status and sort order are in `engine::model`. History, tabs, folds and widths are in `app`. This feature also adds the worktree's `parent` and `ticket` to `limeade ps` and `limeade projects`.
 
 ## Config
 
@@ -35,7 +35,7 @@ The `ticket` part is the display name. Without one, use the project name. If the
 
 ## Saved state
 
-`~/.config/colima-gui/state.toml`, separate from the user's config: window size, sidebar width and visibility, and folds, open tabs and last project per profile. Write to a temporary file and rename it. A broken file is ignored, with a warning in the log.
+`~/.config/limeade/state.toml`, separate from the user's config: window size, sidebar width and visibility, and folds, open tabs and last project per profile. Write to a temporary file and rename it. A broken file is ignored, with a warning in the log.
 
 ## Acceptance
 
@@ -49,5 +49,5 @@ The `ticket` part is the display name. Without one, use the project name. If the
 - The arc of a looping project stands still. Turning it would redraw the window for as long as anything loops.
 - The profile shows its name and state. Its memory use comes with the stats (06).
 - `theme` in `config.toml` (`system`, `light`, `dark`) is read at start. The settings dialog (09) writes it.
-- `cargo nextest run -p colima-gui` draws the window into `target/pictures`, to look at after a change to the design.
+- `cargo nextest run -p limeade-app` draws the window into `target/pictures`, to look at after a change to the design.
 - The Colima page has the tab bar for itself. The other tabs are back when it closes.

@@ -42,4 +42,4 @@ The table is in build order; the numbers are only names. Version 1 is 01 to 09 a
 - **Processes** are started from an absolute path with an argument list, never through a shell. Set `PATH` and `COLIMA_HOME`, and remove `DOCKER_CONTEXT`. Set `DOCKER_HOST` to the selected profile's socket for `docker`, because an inherited value would send the command to another engine.
 - **Before a delete,** read the state again. If it changed, stop and say so.
 - **Dialogs** that destroy something list the exact items, name the profile and focus Cancel.
-- **Tests that write** use objects labelled `colima-gui.test`, and delete only those. Tests of Colima itself use a fake `colima` program. A real profile is only used by hand, with a throwaway name, after asking the user.
+- **Tests that write** use objects labelled `limeade.test`, and delete only those. Tests of Colima itself use a fake `colima` program. A real profile is only used by hand, with a throwaway name, after asking the user.

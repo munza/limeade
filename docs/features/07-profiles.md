@@ -82,7 +82,7 @@ CPUs, memory (GB) and disk. Changes wait until **Restart to apply**, or **Save**
 
 - **Steps:** Colima downloads Linux inside the step that creates the virtual machine, so that step is called "Download Linux and create the virtual machine". Restart has a step for the stop before the other four.
 - **The menu** shows how many containers run and the memory the machine has, not what it uses: reading use would open a stream per container in every profile. It is read when the window opens, when the menu or the new profile form opens, and after a change.
-- **Colima holds the lock itself** and writes to `~/.config/colima-gui/logs/profile-<name>.log`, so a start goes on when the app or terminal closes. **If the app closes between the stop and the start of a restart, the start does not follow.**
+- **Colima holds the lock itself** and writes to `~/.config/limeade/logs/profile-<name>.log`, so a start goes on when the app or terminal closes. **If the app closes between the stop and the start of a restart, the start does not follow.**
 - After Colima is done, the page stays until the window's own connection says the same, for at most 10 seconds.
 - A first start that fails is started again, not created again, if Colima already made the profile.
 - **Open tools** shows when Colima misses a tool, not when it misses Lima: the tool list does not have Lima, and the message says how to install it.

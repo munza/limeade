@@ -1,4 +1,4 @@
-//! Acts on real containers that these tests make themselves, all labelled `colima-gui.test`.
+//! Acts on real containers that these tests make themselves, all labelled `limeade.test`.
 //! Run with `just live-write`.
 
 #[cfg(test)]
@@ -62,8 +62,8 @@ mod live_write {
 
         /// Creates, without starting, a container that runs a shell command.
         fn container(&mut self, name: &str, options: &[&str], script: &str) -> String {
-            let name = format!("colima-gui-test-{name}-{}", std::process::id());
-            let mut args = vec!["create", "--label", "colima-gui.test=1", "--name", &name];
+            let name = format!("limeade-test-{name}-{}", std::process::id());
+            let mut args = vec!["create", "--label", "limeade.test=1", "--name", &name];
             args.extend(["--pull", "never", "--entrypoint", "sh"]);
             args.extend(options);
             let image = self.image.clone();
@@ -79,8 +79,8 @@ mod live_write {
         }
 
         fn volume(&mut self, name: &str) -> String {
-            let name = format!("colima-gui-test-{name}-{}", std::process::id());
-            let label = "colima-gui.test=1";
+            let name = format!("limeade-test-{name}-{}", std::process::id());
+            let label = "limeade.test=1";
             self.docker(&["volume", "create", "--label", label, &name])
                 .unwrap();
             self.volumes.push(name.clone());
@@ -88,8 +88,8 @@ mod live_write {
         }
 
         fn network(&mut self, name: &str) -> String {
-            let name = format!("colima-gui-test-{name}-{}", std::process::id());
-            let label = "colima-gui.test=1";
+            let name = format!("limeade-test-{name}-{}", std::process::id());
+            let label = "limeade.test=1";
             self.docker(&["network", "create", "--label", label, &name])
                 .unwrap();
             self.networks.push(name.clone());
@@ -100,10 +100,10 @@ mod live_write {
         /// would be one item, and be removed together.
         fn image(&mut self) -> [String; 2] {
             let names =
-                ["one", "two"].map(|tag| format!("colima-gui-test-{}:{tag}", std::process::id()));
+                ["one", "two"].map(|tag| format!("limeade-test-{}:{tag}", std::process::id()));
             let mut import = Command::new(&self.docker)
                 .args(["--context", "colima", "import"])
-                .args(["--change", "LABEL colima-gui.test=1", "-", &names[0]])
+                .args(["--change", "LABEL limeade.test=1", "-", &names[0]])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .spawn()
@@ -121,8 +121,8 @@ mod live_write {
         /// Writes the file of a Compose project with a name of its own, and creates its containers
         /// and networks. Returns the name.
         fn project(&mut self, folder: &Path, name: &str, services: &str) -> String {
-            let name = format!("colima-gui-test-{name}-{}", std::process::id());
-            assert!(name.starts_with("colima-gui-test-"));
+            let name = format!("limeade-test-{name}-{}", std::process::id());
+            assert!(name.starts_with("limeade-test-"));
             let services = services.replace(
                 "BASE",
                 &format!(
@@ -131,7 +131,7 @@ mod live_write {
                 ),
             );
             let text = format!(
-                "x-l: &l {{ colima-gui.test: '1' }}\nservices:\n{services}\n\
+                "x-l: &l {{ limeade.test: '1' }}\nservices:\n{services}\n\
                  volumes: {{ data: {{ labels: *l }} }}\n\
                  networks: {{ default: {{ labels: *l }} }}\n"
             );
@@ -221,7 +221,7 @@ mod live_write {
     #[ignore = "makes containers in Colima"]
     async fn starts_restarts_stops_and_removes() {
         let (client, mut made) = start().await;
-        let volume = format!("colima-gui-test-{}", std::process::id());
+        let volume = format!("limeade-test-{}", std::process::id());
         let mount = format!("{volume}:/named");
         let id = made.container("life", &["-v", &mount, "-v", "/unnamed"], FOREVER);
         assert!(
@@ -277,12 +277,12 @@ mod live_write {
         kind: ResourceKind,
         name: &str,
     ) -> Vec<String> {
-        assert!(name.starts_with("colima-gui-test-"));
+        assert!(name.starts_with("limeade-test-"));
         let all = engine.resources(client, kind).await.unwrap();
         let found = find_resource(&all, name).unwrap();
         let ids = [found.id.clone()];
         let tags = found.tags.clone();
-        let own = |tag: &String| tag.starts_with("colima-gui-test-");
+        let own = |tag: &String| tag.starts_with("limeade-test-");
         assert!(tags.iter().all(own), "nobody else's name: {tags:?}");
         let plan = engine.plan_resource_removal(client, kind, &ids).await;
         let plan = plan.unwrap();

@@ -1,4 +1,4 @@
-//! `colimactl profile …`: changes to a whole profile. The steps go to stderr.
+//! `limeade profile …`: changes to a whole profile. The steps go to stderr.
 
 use std::io::{self, Write};
 

@@ -7,10 +7,10 @@ watch:
 
 # The command line tool, for example `just cli ps --problems`
 cli *args:
-    @cargo run --quiet -p colimactl -- {{args}}
+    @cargo run --quiet -p limeade -- {{args}}
 
 run:
-    cargo run -p colima-gui
+    cargo run -p limeade-app
 
 fix:
     cargo fmt --all
@@ -29,7 +29,7 @@ gate:
 live:
     cargo nextest run --workspace --locked --run-ignored only --no-tests=pass -E 'not binary(live_write)'
 
-# Tests that change only what they create themselves: containers labelled `colima-gui.test`
+# Tests that change only what they create themselves: containers labelled `limeade.test`
 live-write:
     cargo nextest run -p engine --locked --run-ignored only -E 'binary(live_write)'
 

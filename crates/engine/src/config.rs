@@ -8,7 +8,7 @@ use toml_edit::{DocumentMut, Item, Value};
 
 use crate::{EngineError, ErrorCode, Group, HostEnv, files};
 
-/// The engine's part of `~/.config/colima-gui/config.toml`. Other keys belong to the app and are
+/// The engine's part of `~/.config/limeade/config.toml`. Other keys belong to the app and are
 /// ignored here.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -26,7 +26,7 @@ pub struct Config {
 impl Config {
     #[must_use]
     pub fn path(env: &HostEnv) -> PathBuf {
-        env.home.join(".config/colima-gui/config.toml")
+        env.home.join(".config/limeade/config.toml")
     }
 
     /// A missing file gives the defaults. A broken one is an error, so it is never mistaken for

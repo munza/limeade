@@ -11,7 +11,7 @@ mod cli {
     use tokio::process::Command;
 
     fn command(colima: &FakeColima, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_colimactl"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_limeade"));
         command
             .args(args)
             .env_clear()
@@ -837,7 +837,7 @@ exit 1"#,
         let colima = FakeColima::new();
         let docker = FakeDocker::start(&colima.socket());
         colima.running("default");
-        let config = colima.home().join(".config/colima-gui");
+        let config = colima.home().join(".config/limeade");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::write(config.join("config.toml"), "rebuildable = [\"-venv$\"]").unwrap();
         let mut db = container("db", "running");

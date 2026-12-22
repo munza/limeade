@@ -2,13 +2,13 @@
 
 use std::process::ExitCode;
 
-use colima_gui::{
-    actions, assets::AppAssets, layout, saved::Saved, shell::Shell, source::Source, when,
-};
 use engine::{Config, Engine, HostEnv};
 use gpui_kit::{
     AppContext, Bounds, QuitMode, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, point, px,
     size,
+};
+use limeade_app::{
+    actions, assets::AppAssets, layout, saved::Saved, shell::Shell, source::Source, when,
 };
 
 fn main() -> ExitCode {
@@ -67,7 +67,7 @@ fn main() -> ExitCode {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(620.), px(400.))),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Colima".into()),
+                    title: Some("Limeade".into()),
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(14.), px((layout::BAR - 12.) / 2.))),
                 }),

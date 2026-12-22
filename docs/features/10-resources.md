@@ -56,7 +56,7 @@ Volume sizes come only from `/system/df`. It can take many seconds, so list firs
 - A section keeps the selected project of the one before. The containers' open tab waits until its section is opened again.
 - `Space` ticks, `⌘⌫` removes what is ticked in that project or else the current row, `↩` follows **Used by**. `⌘K` can select all that is removable in a project.
 - In a narrow window, the status and **Used by** share a column.
-- `colimactl volumes --sizes` waits for the sizes. Without it they are `null`.
+- `limeade volumes --sizes` waits for the sizes. Without it they are `null`.
 - Changing `rebuildable` needs a new start of the app.
 - A click on a row opens its details at the right, as for a container. `↩` opens them first, and then follows **Used by**.
 - **Clean up**, at the right of the tab bar, lists what can go in bulk in all projects, and stopped containers. Nothing is ticked at first. It uses the plans of the engine, one per kind, so rules 4 and 5 hold there too: a volume that may hold data is only counted, with a link to the list. The CLI has the same with `--removable` and `rm`.

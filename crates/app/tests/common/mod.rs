@@ -9,12 +9,6 @@ use std::{
     sync::Arc,
 };
 
-use colima_gui::{
-    actions,
-    saved::Saved,
-    shell::Shell,
-    source::{Answer, Backend, Source},
-};
 use engine::{
     Action, Cancel, Compose, ComposeProgress, ComposeRun, Config, Confirmed, Container,
     ContainerDetails, ContainerState, DiskPart, DiskRow, DiskUse, DownConfirmed, Engine,
@@ -27,6 +21,12 @@ use engine::{
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, PlatformInput, ScrollDelta,
     ScrollEvent, Size, Task, Window, WindowBounds, WindowOptions, point, px,
+};
+use limeade_app::{
+    actions,
+    saved::Saved,
+    shell::Shell,
+    source::{Answer, Backend, Source},
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::{mpsc, watch};

@@ -81,7 +81,7 @@ pub(crate) async fn open(
             .fix("Choose another terminal in Settings")
     };
     let script = script(docker, &host.docker_config, &socket, &container.id);
-    let file = write(&std::env::temp_dir().join("colima-gui"), &script)
+    let file = write(&std::env::temp_dir().join("limeade"), &script)
         .map_err(|error| failed(error.to_string()))?;
     let opened = if terminal == Some(REX) {
         let folders = std::env::home_dir().map(|home| folders(&home));

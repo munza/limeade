@@ -1,4 +1,4 @@
-//! `colimactl tools`: what is installed, and Homebrew for the rest.
+//! `limeade tools`: what is installed, and Homebrew for the rest.
 
 use std::io::{self, Write};
 

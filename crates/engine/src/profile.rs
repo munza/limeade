@@ -679,7 +679,7 @@ mod tests {
         assert!(colima.calls().is_empty());
 
         let projects = ["a", "b"].map(|name| format!("[{name}.shop]\nconfig_files = [\"/x\"]\n"));
-        colima.file(".config/colima-gui/projects.toml", &projects.concat());
+        colima.file(".config/limeade/projects.toml", &projects.concat());
         delete("a", Data::Keep).await.unwrap();
         delete("b", typed("b")).await.unwrap();
         let left = fs::read_to_string(host.files.join("projects.toml")).unwrap();

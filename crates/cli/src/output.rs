@@ -169,7 +169,7 @@ fn write(target: &mut impl Write, text: &str) -> io::Result<()> {
     target.flush()
 }
 
-/// `colimactl ps | head -1` closes the pipe early, which is not a failure.
+/// `limeade ps | head -1` closes the pipe early, which is not a failure.
 pub(crate) fn write_failed(error: &io::Error) -> ExitCode {
     if error.kind() == ErrorKind::BrokenPipe {
         ExitCode::SUCCESS
