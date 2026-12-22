@@ -13,21 +13,46 @@
 
 You need a Mac with Apple silicon. If Colima or Docker's command line is missing, the app says so when it opens and can install them with Homebrew.
 
-### With Nix
+### With a Nix flake
+
+Add Limeade to the inputs of your flake:
+
+```nix
+inputs.limeade.url = "github:munza/limeade";
+```
+
+Then add the package, in nix-darwin or in home-manager:
+
+```nix
+# nix-darwin
+environment.systemPackages = [ inputs.limeade.packages.aarch64-darwin.default ];
+
+# home-manager
+home.packages = [ inputs.limeade.packages.aarch64-darwin.default ];
+```
+
+`inputs` has to reach your modules, through `specialArgs` in nix-darwin or `extraSpecialArgs` in home-manager. With `inputs.limeade.overlays.default` in your overlays, the package is `pkgs.limeade`.
+
+Without a configuration of your own, install or try it directly:
+
+```sh
+nix profile install github:munza/limeade
+nix run github:munza/limeade -- ps
+```
+
+This installs `limeade`, `limeade-app`, which opens the app from a terminal, and `Applications/Limeade.app`. The first install builds from source, which takes some minutes.
+
+While this repository is private, Nix needs a GitHub token that can read it, in `~/.config/nix/nix.conf`:
+
+```
+access-tokens = github.com/munza/limeade=<token>
+```
+
+### From a checkout
 
 ```sh
 git clone https://github.com/munza/limeade.git
 cd limeade
-nix profile install .
-```
-
-This installs `limeade`, `limeade-app`, which opens the app from a terminal, and `Applications/Limeade.app`.
-
-For nix-darwin or home-manager, add this repository as a flake input. Use `packages.aarch64-darwin.default`, or `overlays.default` for `pkgs.limeade`.
-
-### Without installing
-
-```sh
 nix develop -c just app
 open target/release/Limeade.app
 ```
