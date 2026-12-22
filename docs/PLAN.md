@@ -98,7 +98,7 @@ project_pattern = "^shop-wt-(?<ticket>.+)_[0-9a-f]{8}$"
 parent = "shop"
 ```
 
-Compose projects group by their `com.docker.compose.project` label. Patterns only nest a project under its `parent`, so no project's name is built into the code. The worktree folder comes from the container's bind mount. Worktrees get the same actions as any project, including Compose up and down. A worktree's own teardown script is not offered.
+Compose projects group by their `com.docker.compose.project` label. A project named `<parent>-wt-<name>`, with or without `_` and 8 hex digits after it, nests under `<parent>` without any config. Patterns come first, and only nest a project under its `parent`, so no project's name is built into the code. The worktree folder comes from the container's bind mount. Worktrees get the same actions as any project, including Compose up and down. A worktree's own teardown script is not offered.
 
 ## CLI and agents
 

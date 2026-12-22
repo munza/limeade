@@ -105,6 +105,12 @@ pub struct Resource {
     /// Of a volume, only when it was read a short while ago.
     pub size: Option<u64>,
     pub created_at: Option<OffsetDateTime>,
+    /// Of a volume or a network.
+    pub driver: Option<String>,
+    /// The folder of a volume, inside Colima's machine.
+    pub folder: Option<String>,
+    /// The addresses of a network.
+    pub subnets: Vec<String>,
 }
 
 /// As Docker lists it.
@@ -116,6 +122,9 @@ pub(crate) struct Raw {
     pub(crate) unnamed: bool,
     pub(crate) size: Option<u64>,
     pub(crate) created_at: Option<OffsetDateTime>,
+    pub(crate) driver: Option<String>,
+    pub(crate) folder: Option<String>,
+    pub(crate) subnets: Vec<String>,
 }
 
 /// What the config says, and what takes long to read. One for the whole program.
@@ -245,6 +254,9 @@ impl Rules {
             used_by: users.into_iter().map(Target::from).collect(),
             size: raw.size,
             created_at: raw.created_at,
+            driver: raw.driver,
+            folder: raw.folder,
+            subnets: raw.subnets,
             tags: if kind == ResourceKind::Image {
                 raw.tags
             } else {

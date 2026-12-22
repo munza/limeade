@@ -15,9 +15,13 @@ pub struct Group {
     pub parent: Option<String>,
 }
 
-/// Compiled groups. The first one that matches decides.
+/// Compiled groups. The first one that matches decides, and without one the name itself may say
+/// that it is a worktree.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Grouping(Vec<(Regex, Option<String>)>);
+
+/// Between a project and the name of its worktree.
+const WORKTREE: &str = "-wt-";
 
 /// The containers of one Compose project, summed up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,22 @@ impl Project {
     }
 }
 
+/// `shop-wt-fix_1_0123abcd` is a worktree of `shop`, and `fix_1` is enough to tell it from others.
+fn worktree(name: &str) -> (Option<String>, Option<String>) {
+    let Some((parent, own)) = name.split_once(WORKTREE) else {
+        return (None, None);
+    };
+    if parent.is_empty() || own.is_empty() {
+        return (None, None);
+    }
+    let is_hash = |part: &str| part.len() == 8 && part.chars().all(|c| c.is_ascii_hexdigit());
+    let ticket = match own.rsplit_once('_') {
+        Some((ticket, hash)) if !ticket.is_empty() && is_hash(hash) => ticket,
+        _ => own,
+    };
+    (Some(parent.to_owned()), Some(ticket.to_owned()))
+}
+
 impl Grouping {
     pub(crate) fn new(groups: &[Group]) -> Result<Self, regex::Error> {
         groups
@@ -65,14 +85,17 @@ impl Grouping {
         let found = self.0.iter().find_map(|(pattern, parent)| {
             pattern.captures(name).map(|captures| (captures, parent))
         });
-        found.map_or((None, None), |(captures, parent)| {
-            let ticket = captures.name("ticket").map(|part| part.as_str().to_owned());
-            // A project cannot be inside itself.
-            (
-                parent.clone().filter(|parent| parent != name),
-                ticket.filter(|t| !t.is_empty()),
-            )
-        })
+        found.map_or_else(
+            || worktree(name),
+            |(captures, parent)| {
+                let ticket = captures.name("ticket").map(|part| part.as_str().to_owned());
+                // A project cannot be inside itself.
+                (
+                    parent.clone().filter(|parent| parent != name),
+                    ticket.filter(|t| !t.is_empty()),
+                )
+            },
+        )
     }
 
     /// Sorted by name, with the containers that have no project last.
@@ -182,6 +205,27 @@ mod tests {
             1
         );
         assert_eq!(projects.len(), 3);
+    }
+
+    #[test]
+    fn worktrees_nest_without_a_config() {
+        let placed = |name: &str| {
+            let (parent, ticket) = Grouping::default().place(name);
+            (parent.unwrap_or_default(), ticket.unwrap_or_default())
+        };
+        let two = |parent: &str, ticket: &str| (parent.to_owned(), ticket.to_owned());
+        assert_eq!(placed("shop-wt-fix_1_0123abcd"), two("shop", "fix_1"));
+        assert_eq!(placed("my-shop-wt-try"), two("my-shop", "try"));
+        assert_eq!(placed("shop-wt-0123abcd"), two("shop", "0123abcd"));
+        for not in ["shop", "-wt-x", "shop-wt-", "shop-wtx"] {
+            assert_eq!(placed(not), two("", ""), "{not}");
+        }
+        // The config can say that it is a project of its own.
+        let own = Grouping::new(&[Group {
+            project_pattern: "^shop-wt-main$".into(),
+            parent: None,
+        }]);
+        assert_eq!(own.unwrap().place("shop-wt-main"), (None, None));
     }
 
     #[test]

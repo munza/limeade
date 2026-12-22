@@ -275,6 +275,9 @@ mod tests {
             used_by: vec![],
             size: None,
             created_at: None,
+            driver: None,
+            folder: None,
+            subnets: vec![],
         }
     }
 

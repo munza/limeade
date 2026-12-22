@@ -1028,6 +1028,13 @@ struct ResourceLine {
     /// `null` when it is not known. Networks have none.
     size_bytes: Option<u64>,
     created_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    driver: Option<String>,
+    /// Of a volume, inside Colima's machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    subnets: Vec<String>,
 }
 
 impl Resources {
@@ -1044,6 +1051,9 @@ impl Resources {
             used_by: one.used_by.into_iter().map(|user| user.name).collect(),
             size_bytes: one.size,
             created_at: one.created_at.and_then(rfc3339),
+            driver: one.driver,
+            folder: one.folder,
+            subnets: one.subnets,
             id: one.id,
             name: one.name,
             tags: one.tags,

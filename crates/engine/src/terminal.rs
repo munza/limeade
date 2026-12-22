@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Stdio,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use tokio::process::Command;
@@ -17,16 +17,28 @@ use crate::{EngineError, ErrorCode, Host, Target, colima::Colima};
 /// Bash where there is one.
 const SHELL: &str = "command -v bash >/dev/null && exec bash || exec sh";
 
-const KNOWN: [&str; 6] = [
+const ANSWERS_WITHIN: Duration = Duration::from_secs(15);
+
+const KNOWN: [&str; 7] = [
     "Terminal",
     "iTerm",
     "Ghostty",
     "Alacritty",
     "kitty",
     "WezTerm",
+    REX,
 ];
+const REX: &str = "Rex";
+/// Inside the app.
+const REX_PROGRAM: &str = "Contents/Helpers/Rex Server.rex/Contents/MacOS/rex";
+/// Rex wants to know the session, so all shells go to one of their own.
+const REX_SESSION: &str = "containers";
 
 pub(crate) fn installed(home: &Path) -> Vec<String> {
+    find(&folders(home))
+}
+
+fn folders(home: &Path) -> Vec<PathBuf> {
     let folders = [
         "/Applications",
         "/Applications/Utilities",
@@ -34,8 +46,7 @@ pub(crate) fn installed(home: &Path) -> Vec<String> {
         "/System/Applications/Utilities",
     ];
     let own = ["Applications", "Applications/Home Manager Apps"].map(|folder| home.join(folder));
-    let folders: Vec<PathBuf> = folders.map(PathBuf::from).into_iter().chain(own).collect();
-    find(&folders)
+    folders.map(PathBuf::from).into_iter().chain(own).collect()
 }
 
 fn find(folders: &[PathBuf]) -> Vec<String> {
@@ -72,19 +83,97 @@ pub(crate) async fn open(
     let script = script(docker, &host.docker_config, &socket, &container.id);
     let file = write(&std::env::temp_dir().join("colima-gui"), &script)
         .map_err(|error| failed(error.to_string()))?;
-    let opened = Command::new("/usr/bin/open")
-        .args(open_args(terminal, &file))
-        .stdin(Stdio::null())
-        .output()
-        .await;
-    let cause = match opened {
-        Ok(output) if output.status.success() => return Ok(()),
-        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        Err(error) => error.to_string(),
+    let opened = if terminal == Some(REX) {
+        let folders = std::env::home_dir().map(|home| folders(&home));
+        let app = folders
+            .into_iter()
+            .flatten()
+            .map(|folder| folder.join("Rex.app"));
+        match app
+            .map(|app| app.join(REX_PROGRAM))
+            .find(|path| path.is_file())
+        {
+            Some(rex) => open_in_rex(&rex, &file).await,
+            None => Err("Rex was not found".to_owned()),
+        }
+    } else {
+        let args = open_args(terminal, &file);
+        said(Path::new("/usr/bin/open"), &args).await.map(drop)
     };
+    let Err(cause) = opened else { return Ok(()) };
     // It did not run, so it did not remove itself.
     drop(std::fs::remove_file(&file));
     Err(failed(cause))
+}
+
+/// What it printed, or why it failed.
+async fn said(program: &Path, args: &[String]) -> Result<Vec<u8>, String> {
+    let output = Command::new(program)
+        .args(args)
+        // Those of the terminal that this program may have been started from.
+        .env_remove("REX_SESSION")
+        .env_remove("REX_BLOCK")
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(ANSWERS_WITHIN, output).await {
+        Ok(Ok(output)) if output.status.success() => Ok(output.stdout),
+        Ok(Ok(output)) => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(late) => Err(format!("It did not answer: {late}")),
+    }
+}
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+async fn run_in_rex(rex: &Path, file: &str) -> Result<(), String> {
+    let run = words(&["run", "-s", REX_SESSION, "--shell=none", "--", file]);
+    if said(rex, &run).await.is_err() {
+        // There is no such session yet.
+        let new = words(&["new", REX_SESSION, "--shell=none", "--", file]);
+        said(rex, &new).await?;
+    }
+    Ok(())
+}
+
+async fn open_in_rex(rex: &Path, file: &Path) -> Result<(), String> {
+    said(Path::new("/usr/bin/open"), &words(&["-a", REX])).await?;
+    run_in_rex(rex, &file.to_string_lossy()).await?;
+    // The shell is open by now. Bringing it into view is a courtesy.
+    let sessions = said(rex, &words(&["ls", "--json"])).await;
+    let clients = said(rex, &words(&["client", "ls", "--json"])).await;
+    let (sessions, clients) = (sessions.unwrap_or_default(), clients.unwrap_or_default());
+    if let Some((client, session)) = rex_view(&sessions, &clients) {
+        let session = format!("session_id={session}");
+        let show = words(&["-C", &client, "do", "session.select", &session]);
+        if let Err(error) = said(rex, &show).await {
+            tracing::debug!(%error, "Rex did not go to the shell");
+        }
+    }
+    Ok(())
+}
+
+/// The app of Rex, and the session of the shells.
+fn rex_view(sessions: &[u8], clients: &[u8]) -> Option<(String, String)> {
+    let read = |text: &[u8]| serde_json::from_slice::<serde_json::Value>(text).ok();
+    let (sessions, clients) = (read(sessions)?, read(clients)?);
+    let find = |list: &serde_json::Value, is_it: fn(&serde_json::Value) -> bool, key: &str| {
+        let found = list.as_array()?.iter().find(|one| is_it(one))?;
+        found[key].as_str().map(str::to_owned)
+    };
+    let client = find(
+        &clients["clients"],
+        |one| one["info"]["kind"] == "app",
+        "client_id",
+    )?;
+    let session = find(
+        &sessions["sessions"],
+        |one| one["label"] == REX_SESSION,
+        "session_id",
+    )?;
+    Some((client, session))
 }
 
 /// What a shell reads as this one word.
@@ -189,6 +278,39 @@ mod tests {
         assert_eq!(args(Some("kitty")), "-na kitty --args /x.command");
         let wezterm = "-na WezTerm --args start -- /x.command";
         assert_eq!(args(Some("WezTerm")), wezterm);
+    }
+
+    #[tokio::test]
+    async fn rex_makes_a_session_only_when_there_is_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let rex = folder.path().join("rex");
+        let fake = "#!/bin/sh\necho \"$*\" >> \"$0.said\"\n[ \"$1\" != run ]\n";
+        std::fs::write(&rex, fake).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&rex, mode).unwrap();
+        run_in_rex(&rex, "/x.command").await.unwrap();
+        let said = std::fs::read_to_string(folder.path().join("rex.said")).unwrap();
+        assert_eq!(
+            said.lines().collect::<Vec<_>>(),
+            [
+                "run -s containers --shell=none -- /x.command",
+                "new containers --shell=none -- /x.command",
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_the_window_of_rex_and_the_session_of_the_shells() {
+        let sessions = br#"{"sessions": [{"session_id": "s1", "label": "work"},
+            {"session_id": "s2", "label": "containers"}]}"#;
+        let clients = br#"{"clients": [{"client_id": "c1"},
+            {"client_id": "c2", "info": {"kind": "app"}}]}"#;
+        assert_eq!(
+            rex_view(sessions, clients),
+            Some(("c2".into(), "s2".into()))
+        );
+        assert_eq!(rex_view(b"{}", clients), None);
+        assert_eq!(rex_view(b"no", b""), None);
     }
 
     #[test]

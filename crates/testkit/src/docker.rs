@@ -56,6 +56,7 @@ pub fn network(id: &str, name: &str, project: Option<&str>) -> Value {
     json!({
         "Id": id, "Name": name, "Created": "2026-01-01T10:00:00Z", "Scope": "local",
         "Driver": "bridge", "Labels": labels(project),
+        "IPAM": { "Driver": "default", "Config": [{ "Subnet": "172.20.0.0/16" }] },
     })
 }
 

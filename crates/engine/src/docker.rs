@@ -245,6 +245,8 @@ impl Connection {
             unnamed: is_unnamed(&volume.name, &volume.labels),
             project: project(&volume.labels),
             created_at: volume.created_at,
+            driver: Some(volume.driver),
+            folder: Some(volume.mountpoint),
             id: volume.name,
             ..Raw::default()
         };
@@ -283,6 +285,14 @@ impl Connection {
             tags: network.name.into_iter().collect(),
             project: project(&network.labels.unwrap_or_default()),
             created_at: network.created,
+            driver: network.driver,
+            subnets: network
+                .ipam
+                .and_then(|ipam| ipam.config)
+                .into_iter()
+                .flatten()
+                .filter_map(|config| config.subnet)
+                .collect(),
             ..Raw::default()
         };
         Ok(answer.into_iter().map(raw).collect())

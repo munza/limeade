@@ -121,6 +121,9 @@ pub(crate) fn resource(
         used_by: users.iter().map(user).collect(),
         size: (kind == ResourceKind::Image).then_some(700 << 20),
         created_at: None,
+        driver: (kind != ResourceKind::Image).then(|| "local".into()),
+        folder: (kind == ResourceKind::Volume).then(|| "/var/lib/docker/volumes".into()),
+        subnets: vec![],
     }
 }
 
