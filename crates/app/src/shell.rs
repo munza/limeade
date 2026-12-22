@@ -1,0 +1,318 @@
+//! The window: sidebar, tab bar and content.
+
+mod content;
+mod sidebar;
+mod tabs;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    time::Duration,
+};
+
+use engine::{Container, ContainerStatus, ProfileState, Project, Snapshot};
+use gpui_kit::{
+    AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    Render, Styled, Subscription, Task, Window, div,
+};
+
+use crate::{
+    actions::{CloseTab, GoBack, GoForward, GoToTab, NextTab, PreviousTab, ToggleSidebar},
+    layout,
+    nav::{Filter, Nav, Place, Stop, Tab},
+    saved::{Saved, WindowSize},
+    source::Source,
+    theme::Tokens,
+    tree::Order,
+};
+
+const SAVE_AFTER: Duration = Duration::from_millis(500);
+
+pub struct Shell {
+    source: Source,
+    snapshot: Snapshot,
+    projects: Vec<Project>,
+    order: Order,
+    nav: Nav,
+    folds: BTreeMap<String, BTreeSet<String>>,
+    saved: Saved,
+    saved_path: Option<PathBuf>,
+    /// Something the user should know once, such as a config that could not be read.
+    notice: Option<String>,
+    focus: FocusHandle,
+    saving: Option<Task<()>>,
+    _following: Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Shell {
+    pub fn new(
+        source: Source,
+        saved: Saved,
+        saved_path: Option<PathBuf>,
+        notice: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Self {
+        Tokens::follow(window.appearance(), cx);
+        let subscriptions = vec![
+            cx.observe_window_appearance(window, |_, window, cx| {
+                Tokens::follow(window.appearance(), cx);
+                cx.notify();
+            }),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                let bounds = window.window_bounds().get_bounds();
+                this.saved.window = Some(WindowSize {
+                    x: bounds.origin.x.into(),
+                    y: bounds.origin.y.into(),
+                    width: bounds.size.width.into(),
+                    height: bounds.size.height.into(),
+                });
+                this.save_soon(cx);
+                cx.notify();
+            }),
+            // Closing the window ends the view, and with it a save that is still waiting.
+            cx.on_release(|this, _| this.save_now()),
+            cx.on_app_quit(|this, _| {
+                this.save_now();
+                std::future::ready(())
+            }),
+        ];
+
+        let mut snapshots = source.snapshots.clone();
+        let following = cx.spawn(async move |this, cx| {
+            while snapshots.changed().await.is_ok() {
+                let snapshot = snapshots.borrow_and_update().clone();
+                if this.update(cx, |this, cx| this.show(snapshot, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let snapshot = source.snapshots.borrow().clone();
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let mut shell = Self {
+            nav: Nav::new(&snapshot.profile, saved.open()),
+            folds: saved.folds(),
+            source,
+            snapshot: snapshot.clone(),
+            projects: vec![],
+            order: Order::default(),
+            saved,
+            saved_path,
+            notice,
+            focus,
+            saving: None,
+            _following: following,
+            _subscriptions: subscriptions,
+        };
+        shell.show(snapshot, cx);
+        shell
+    }
+
+    #[must_use]
+    pub fn nav(&self) -> &Nav {
+        &self.nav
+    }
+
+    fn show(&mut self, snapshot: Snapshot, cx: &mut Context<'_, Self>) {
+        self.snapshot = snapshot;
+        self.projects = self.source.engine.projects(&self.snapshot.containers);
+        self.order.update(&self.projects);
+        // In any other state an empty list says nothing about what exists.
+        if self.snapshot.state == ProfileState::Connected {
+            let containers = self.snapshot.containers.clone();
+            let gone = self
+                .nav
+                .drop_missing(|id| containers.iter().any(|c| c.id == id));
+            if !gone.is_empty() {
+                self.notice = Some(format!("{} was removed", gone.join(", ")));
+                self.save_soon(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether a step of the history can still be shown.
+    fn exists(&self) -> impl Fn(&Stop) -> bool + use<> {
+        let profile = self.snapshot.profile.clone();
+        let ids: BTreeSet<String> = self
+            .snapshot
+            .containers
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        let projects: BTreeSet<Option<String>> = self
+            .projects
+            .iter()
+            .map(|project| project.name.clone())
+            .collect();
+        move |stop| {
+            // Another profile is read only after going there.
+            stop.profile != profile
+                || match &stop.place {
+                    Place::List(Filter::All) => true,
+                    Place::List(Filter::Project(name)) => projects.contains(&Some(name.clone())),
+                    Place::List(Filter::NoProject) => projects.contains(&None),
+                    Place::Container(tab) => ids.contains(&tab.id),
+                }
+        }
+    }
+
+    fn go(&mut self, place: Place, cx: &mut Context<'_, Self>) {
+        self.nav.go(place);
+        self.moved(cx);
+    }
+
+    fn open(&mut self, container: &Container, cx: &mut Context<'_, Self>) {
+        let name = self.title(container);
+        self.go(
+            Place::Container(Tab {
+                id: container.id.clone(),
+                name,
+            }),
+            cx,
+        );
+    }
+
+    /// The project part of a tab is the short name, if it has one.
+    fn title(&self, container: &Container) -> String {
+        let project = self
+            .projects
+            .iter()
+            .find(|project| project.name == container.project);
+        let own = container.service.as_ref().unwrap_or(&container.name);
+        match project.filter(|project| project.name.is_some()) {
+            Some(project) => format!("{} / {own}", crate::tree::label(project)),
+            None => container.name.clone(),
+        }
+    }
+
+    fn moved(&mut self, cx: &mut Context<'_, Self>) {
+        self.save_soon(cx);
+        cx.notify();
+    }
+
+    fn toggle_fold(&mut self, project: &str, cx: &mut Context<'_, Self>) {
+        let folds = self.folds.entry(self.nav.profile().to_owned()).or_default();
+        if !folds.remove(project) {
+            folds.insert(project.to_owned());
+        }
+        self.moved(cx);
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<'_, Self>) {
+        self.saved.sidebar_hidden = !self.saved.sidebar_hidden;
+        self.moved(cx);
+    }
+
+    fn sidebar_width(&self, window: &Window) -> f32 {
+        let wanted = self.saved.sidebar_width.unwrap_or(layout::SIDEBAR);
+        layout::sidebar_width(wanted, window.viewport_size().width.into())
+    }
+
+    fn container(&self, id: &str) -> Option<&Container> {
+        self.snapshot
+            .containers
+            .iter()
+            .find(|container| container.id == id)
+    }
+
+    fn worst_status(&self) -> ContainerStatus {
+        self.projects
+            .iter()
+            .map(|p| p.status)
+            .min()
+            .unwrap_or(ContainerStatus::Stopped)
+    }
+
+    fn to_save(&self) -> Saved {
+        let mut saved = self.saved.clone();
+        saved.set_profiles(&self.nav, &self.folds);
+        saved
+    }
+
+    /// Replacing the task cancels the one before, so a drag of the sidebar is written once.
+    fn save_soon(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(path) = self.saved_path.clone() else {
+            return;
+        };
+        let saved = self.to_save();
+        self.saving = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            cx.background_spawn(async move { store(&saved, &path) })
+                .await;
+        }));
+    }
+
+    fn save_now(&self) {
+        if let Some(path) = &self.saved_path {
+            store(&self.to_save(), path);
+        }
+    }
+}
+
+fn store(saved: &Saved, path: &std::path::Path) {
+    if let Err(error) = saved.store(path) {
+        tracing::warn!(%error, path = %path.display(), "layout not saved");
+    }
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _: &gpui_kit::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let tokens = Tokens::of(cx);
+        let hidden = self.saved.sidebar_hidden;
+        div()
+            .id("shell")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(cx.listener(|this, _: &GoBack, _, cx| {
+                this.nav.back(this.exists());
+                this.moved(cx);
+            }))
+            .on_action(cx.listener(|this, _: &GoForward, _, cx| {
+                this.nav.forward(this.exists());
+                this.moved(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| {
+                this.nav.cycle(1);
+                this.moved(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTab, _, cx| {
+                this.nav.cycle(-1);
+                this.moved(cx);
+            }))
+            .on_action(cx.listener(|this, action: &GoToTab, _, cx| {
+                this.nav.go_to_index(action.0.saturating_sub(1));
+                this.moved(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+                if let Some(id) = this.nav.active_tab().map(|tab| tab.id.clone()) {
+                    this.nav.close(&id);
+                    this.moved(cx);
+                }
+            }))
+            .size_full()
+            .flex()
+            .bg(tokens.chrome)
+            .text_color(tokens.ink)
+            .font_family(tokens.ui_font.clone())
+            .text_size(tokens.ui_size)
+            .children((!hidden).then(|| self.render_sidebar(window, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_tabs(cx))
+                    .child(self.render_content(cx)),
+            )
+    }
+}

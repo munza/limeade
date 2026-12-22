@@ -8,6 +8,7 @@ mod colima;
 mod config;
 mod docker;
 mod error;
+mod group;
 mod host;
 mod logs;
 mod looping;
@@ -22,21 +23,24 @@ pub use client::{Client, ContainerDetails};
 pub use colima::Profile;
 pub use config::Config;
 pub use error::{EngineError, ErrorCode};
+pub use group::{Group, Project};
 pub use host::{Host, HostEnv};
 pub use logs::{LogLine, LogRequest, LogStream, Logs};
 pub use model::{
     Compose, Container, ContainerState, Health, Loop, Mount, MountKind, Port, ProfileState,
     Snapshot,
 };
-pub use query::{ContainerStatus, Project, find_container, projects};
+pub use query::{ContainerStatus, find_container};
 pub use wait::Goal;
 pub use watch::Watch;
 
 use colima::Colima;
+use group::Grouping;
 
 #[derive(Debug, Clone)]
 pub struct Engine {
     host: Arc<Host>,
+    grouping: Arc<Grouping>,
 }
 
 impl Engine {
@@ -44,20 +48,35 @@ impl Engine {
     pub fn discover() -> Result<Self, EngineError> {
         let env = HostEnv::from_process();
         let config = Config::load(&env)?;
-        Ok(Self::new(&config, &env))
+        Self::new(&config, &env)
     }
 
     /// Missing tools are not an error here: they show up as [`ProfileState::ToolMissing`].
-    #[must_use]
-    pub fn new(config: &Config, env: &HostEnv) -> Self {
-        Self {
+    /// Only a `[[group]]` with a wrong pattern fails.
+    pub fn new(config: &Config, env: &HostEnv) -> Result<Self, EngineError> {
+        let grouping = Grouping::new(&config.group).map_err(|error| {
+            EngineError::new(
+                ErrorCode::ConfigInvalid,
+                "A project_pattern in the config is wrong",
+            )
+            .cause(error.to_string())
+            .fix(format!("Correct {}", Config::path(env).display()))
+        })?;
+        Ok(Self {
             host: Arc::new(Host::find(config, env)),
-        }
+            grouping: Arc::new(grouping),
+        })
     }
 
     #[must_use]
     pub fn host(&self) -> &Host {
         &self.host
+    }
+
+    /// Sums the containers up by Compose project, nested as the config says.
+    #[must_use]
+    pub fn projects(&self, containers: &[Container]) -> Vec<Project> {
+        self.grouping.projects(containers)
     }
 
     pub async fn profiles(&self) -> Result<Vec<Profile>, EngineError> {

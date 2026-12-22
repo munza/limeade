@@ -39,24 +39,29 @@ async fn read(args: &Args) -> Result<Box<dyn Printable>, EngineError> {
         Command::Profiles => Box::new(view::Profiles::from(engine.profiles().await?)),
         Command::Ps { project, problems } => {
             let mut containers = engine.connect(profile).await?.containers().await?;
+            let projects = engine.projects(&containers);
             containers.retain(|container| {
                 project
                     .as_ref()
                     .is_none_or(|name| container.project.as_ref() == Some(name))
                     && (!problems || container.has_problem())
             });
-            Box::new(view::Containers::new(&containers))
+            Box::new(view::Containers::new(&containers, &projects))
         }
         Command::Projects => {
             let containers = engine.connect(profile).await?.containers().await?;
-            Box::new(view::Projects::new(engine::projects(&containers)))
+            Box::new(view::Projects::new(engine.projects(&containers)))
         }
         Command::Inspect { container } => {
             let client = engine.connect(profile).await?;
             let containers = client.containers().await?;
             let found = find_container(&containers, container)?;
             let details = client.details(&found.id).await?;
-            Box::new(view::Inspected::new(found, details))
+            Box::new(view::Inspected::new(
+                found,
+                &engine.projects(&containers),
+                details,
+            ))
         }
         Command::Logs {
             container,
@@ -86,7 +91,8 @@ async fn read(args: &Args) -> Result<Box<dyn Printable>, EngineError> {
                 WaitFor::Exited => Goal::Exited,
             };
             let reached = engine.wait(profile, container, goal, *timeout).await?;
-            Box::new(view::Containers::new(&[reached]))
+            let reached = [reached];
+            Box::new(view::Containers::new(&reached, &engine.projects(&reached)))
         }
     })
 }

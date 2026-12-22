@@ -161,6 +161,10 @@ struct ContainerView {
     id: String,
     name: String,
     project: Option<String>,
+    /// The project this one is nested under, as a worktree is.
+    parent: Option<String>,
+    /// The short name of a nested project.
+    ticket: Option<String>,
     service: Option<String>,
     image: String,
     /// The one word to look at first: `unhealthy`, `looping`, `running` or `stopped`.
@@ -182,19 +186,27 @@ struct Port {
 }
 
 impl Containers {
-    pub(crate) fn new(containers: &[Container]) -> Self {
+    pub(crate) fn new(containers: &[Container], projects: &[engine::Project]) -> Self {
         Self {
-            containers: containers.iter().map(ContainerView::new).collect(),
+            containers: containers
+                .iter()
+                .map(|container| ContainerView::new(container, projects))
+                .collect(),
         }
     }
 }
 
 impl ContainerView {
-    fn new(container: &Container) -> Self {
+    fn new(container: &Container, projects: &[engine::Project]) -> Self {
+        let project = projects
+            .iter()
+            .find(|project| project.name == container.project);
         Self {
             id: container.id.clone(),
             name: container.name.clone(),
             project: container.project.clone(),
+            parent: project.and_then(|project| project.parent.clone()),
+            ticket: project.and_then(|project| project.ticket.clone()),
             service: container.service.clone(),
             image: container.image.clone(),
             status: status(container.status()),
@@ -311,6 +323,8 @@ pub(crate) struct Projects {
 struct Project {
     /// `null` for the containers without a project.
     name: Option<String>,
+    parent: Option<String>,
+    ticket: Option<String>,
     status: &'static str,
     running: usize,
     total: usize,
@@ -320,6 +334,8 @@ impl Projects {
     pub(crate) fn new(projects: Vec<engine::Project>) -> Self {
         let projects = projects.into_iter().map(|project| Project {
             name: project.name,
+            parent: project.parent,
+            ticket: project.ticket,
             status: status(project.status),
             running: project.running,
             total: project.total,
@@ -384,7 +400,11 @@ struct Mount {
 }
 
 impl Inspected {
-    pub(crate) fn new(container: &Container, details: ContainerDetails) -> Self {
+    pub(crate) fn new(
+        container: &Container,
+        projects: &[engine::Project],
+        details: ContainerDetails,
+    ) -> Self {
         let compose = container.compose.as_ref();
         let mounts = container.mounts.iter().map(|mount| Mount {
             kind: match mount.kind {
@@ -398,7 +418,7 @@ impl Inspected {
             writable: mount.writable,
         });
         Self {
-            container: ContainerView::new(container),
+            container: ContainerView::new(container, projects),
             command: details.command,
             restart_policy: details.restart_policy,
             restart_count: details.restart_count,

@@ -43,3 +43,10 @@ The `ticket` part is the display name. Without one, use the project name. If the
 - Closing and opening the app restores the layout. Tabs of deleted containers are dropped.
 - Light, dark and system themes use the tokens in `DESIGN.md`.
 - The window works at 900 × 600 px, with the sidebar shown and hidden.
+
+## As built
+
+- The arc of a looping project stands still. Turning it would redraw the window for as long as anything loops.
+- The profile shows its name and state. Its memory use comes with the stats (06).
+- `theme` in `config.toml` (`system`, `light`, `dark`) is read at start. The settings dialog (09) writes it.
+- `cargo nextest run -p colima-gui` draws the window into `target/pictures`, to look at after a change to the design.

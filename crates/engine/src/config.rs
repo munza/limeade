@@ -5,7 +5,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::{EngineError, ErrorCode, HostEnv};
+use crate::{EngineError, ErrorCode, Group, HostEnv};
 
 /// The engine's part of `~/.config/colima-gui/config.toml`. Other keys belong to the app and are
 /// ignored here.
@@ -17,6 +17,7 @@ pub struct Config {
     /// Full path of the `docker` program.
     pub docker: Option<PathBuf>,
     pub colima_home: Option<PathBuf>,
+    pub group: Vec<Group>,
 }
 
 impl Config {
@@ -89,8 +90,9 @@ mod tests {
 
     #[test]
     fn expands_home_and_ignores_the_apps_keys() {
-        let (config, home) =
-            load("theme = \"dark\"\ncolima_home = \"~/vm\"\n[[group]]\nname = \"W\"");
+        let (config, home) = load(
+            "theme = \"dark\"\ncolima_home = \"~/vm\"\n[[group]]\nname = \"W\"\nproject_pattern = \"x\"",
+        );
         assert_eq!(config.unwrap().colima_home, Some(home.join("vm")));
     }
 

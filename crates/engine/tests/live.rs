@@ -60,6 +60,6 @@ mod live {
             path: None,
             colima_home: None,
         };
-        check(&Engine::new(&Config::load(&env).unwrap(), &env)).await;
+        check(&Engine::new(&Config::load(&env).unwrap(), &env).unwrap()).await;
     }
 }

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use crate::{Container, ContainerState, EngineError, ErrorCode, Health, Loop};
 
 /// The one word that sums a container up. Ordered from worst to best.
@@ -32,38 +30,6 @@ impl Container {
             || self.status() == ContainerStatus::Unhealthy
             || self.exit_code.is_some_and(|code| code != 0)
     }
-}
-
-/// The containers of one Compose project, summed up.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Project {
-    /// `None` for containers without a project.
-    pub name: Option<String>,
-    pub running: usize,
-    pub total: usize,
-    /// The worst status inside it.
-    pub status: ContainerStatus,
-}
-
-/// Sorted by name, with the containers that have no project last.
-#[must_use]
-pub fn projects(containers: &[Container]) -> Vec<Project> {
-    let mut found: BTreeMap<(bool, Option<&str>), Project> = BTreeMap::new();
-    for container in containers {
-        let name = container.project.as_deref();
-        let project = found
-            .entry((name.is_none(), name))
-            .or_insert_with(|| Project {
-                name: name.map(str::to_owned),
-                running: 0,
-                total: 0,
-                status: ContainerStatus::Stopped,
-            });
-        project.total += 1;
-        project.running += usize::from(container.state == ContainerState::Running);
-        project.status = project.status.min(container.status());
-    }
-    found.into_values().collect()
 }
 
 /// Finds a container by its name, by `project/service`, or by the start of its ID.
@@ -104,10 +70,10 @@ pub fn find_container<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn container(id: &str, project: Option<&str>, state: ContainerState) -> Container {
+    pub(crate) fn container(id: &str, project: Option<&str>, state: ContainerState) -> Container {
         Container {
             id: id.into(),
             name: format!("{id}-name"),
@@ -126,34 +92,6 @@ mod tests {
             networks: vec![],
             compose: None,
         }
-    }
-
-    #[test]
-    fn project_shows_its_worst_status() {
-        use ContainerState::{Exited, Restarting, Running};
-        let mut unhealthy = container("c", Some("b"), Running);
-        unhealthy.health = Some(Health::Unhealthy);
-        let mut looping = container("d", Some("b"), Restarting);
-        looping.looping = Loop::Yes;
-        let all = [
-            container("a", None, Running),
-            container("b", Some("a"), Exited),
-            looping,
-            unhealthy,
-            container("e", Some("b"), Running),
-        ];
-        let found: Vec<_> = projects(&all)
-            .into_iter()
-            .map(|p| (p.name, p.running, p.total, p.status))
-            .collect();
-        assert_eq!(
-            found,
-            [
-                (Some("a".into()), 0, 1, ContainerStatus::Stopped),
-                (Some("b".into()), 2, 3, ContainerStatus::Unhealthy),
-                (None, 1, 1, ContainerStatus::Running),
-            ]
-        );
     }
 
     #[test]

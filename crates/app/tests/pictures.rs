@@ -1,0 +1,86 @@
+//! Draws the window offscreen into `target/pictures`, to look at. It fails only if drawing does.
+
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    reason = "a test program: a panic is its report, and nextest reads its output"
+)]
+
+mod common;
+
+use std::{path::Path, sync::Arc};
+
+use colima_gui::{saved::Saved, theme::Tokens};
+use gpui_kit::{HeadlessAppContext, WindowAppearance, px, size, test::TestWindowExt};
+use tokio::sync::watch;
+
+fn main() {
+    // `cargo nextest` first asks which tests there are.
+    if std::env::args().any(|argument| argument == "--list") {
+        if !std::env::args().any(|argument| argument == "--ignored") {
+            println!("pictures: test");
+        }
+        return;
+    }
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
+    std::fs::create_dir_all(&folder).expect("the target folder can be written");
+    for (name, appearance, width, hidden) in [
+        ("list-dark", WindowAppearance::Dark, 1200., false),
+        ("list-light", WindowAppearance::Light, 1200., false),
+        ("list-narrow", WindowAppearance::Dark, 900., false),
+        ("list-hidden", WindowAppearance::Light, 900., true),
+    ] {
+        let mut cx = HeadlessAppContext::with_platform(
+            gpui_kit::platform::current_platform(true).text_system(),
+            Arc::new(gpui_kit::assets::Assets),
+            gpui_kit::platform::current_headless_renderer,
+        );
+        let (_sender, snapshots) = watch::channel(common::snapshot(common::containers()));
+        let saved = Saved {
+            sidebar_hidden: hidden,
+            ..Saved::default()
+        };
+        let opening = cx.update(|cx| {
+            common::open(
+                size(px(width), px(if width < 1000. { 600. } else { 700. })),
+                saved,
+                None,
+                snapshots,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let (window, _) = opening.now_or_never_ready();
+        cx.update(|cx| {
+            Tokens::follow(appearance, cx);
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+        let picture = cx
+            .capture_screenshot(window)
+            .expect("offscreen drawing works");
+        picture
+            .save(folder.join(format!("{name}.png")))
+            .expect("the picture can be written");
+    }
+}
+
+trait Ready<T> {
+    fn now_or_never_ready(self) -> T;
+}
+
+impl<T: 'static> Ready<T> for gpui_kit::Task<gpui_kit::Result<T>> {
+    fn now_or_never_ready(self) -> T {
+        let mut task = std::pin::pin!(self);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::future::Future::poll(task.as_mut(), &mut context) {
+            std::task::Poll::Ready(output) => output.expect("the window opens"),
+            std::task::Poll::Pending => panic!("the window is not open yet"),
+        }
+    }
+}
