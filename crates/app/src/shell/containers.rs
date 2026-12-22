@@ -14,6 +14,7 @@ use super::{
     Shell,
     acting::failure_word,
     keyboard::{Area, Spot},
+    usage,
 };
 use crate::{
     layout,
@@ -59,19 +60,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
-        let wide = self.content_width(window) >= layout::SHOW_IMAGE;
+        let width = Width::of(self.content_width(window));
         match self.items.get(index) {
-            Some(Item::Titles) => Self::render_titles(wide, &Tokens::of(cx)),
+            Some(Item::Titles) => Self::render_titles(width, &Tokens::of(cx)),
             Some(Item::Header { project, open }) => {
                 match self.projects.iter().find(|found| found.name == *project) {
-                    Some(project) => self.render_header(index, project, *open, cx),
+                    Some(project) => self.render_header(index, project, *open, width, cx),
                     None => div().into_any_element(),
                 }
             }
             Some(Item::Container { id, last }) => match self.container(id) {
                 Some(container) => {
                     let slice = if *last { Slice::Last } else { Slice::Middle };
-                    self.render_row(container, slice, wide, cx)
+                    self.render_row(container, slice, width, cx)
                 }
                 None => div().into_any_element(),
             },
@@ -79,7 +80,7 @@ impl Shell {
         }
     }
 
-    fn render_titles(wide: bool, tokens: &Tokens) -> AnyElement {
+    fn render_titles(width: Width, tokens: &Tokens) -> AnyElement {
         panel(Slice::First, tokens)
             .child(
                 columns()
@@ -87,8 +88,13 @@ impl Shell {
                     .text_color(tokens.ink3)
                     .child(div().w(px(9.)).flex_none())
                     .child(name_column().child("Name"))
-                    .when(wide, |row| row.child(image_column().child("Image")))
+                    .when(width == Width::Full, |row| {
+                        row.child(image_column().child("Image"))
+                    })
                     .child(port_column().child("Port"))
+                    .when(width != Width::Narrow, |row| {
+                        row.children(usage_columns(Some(("CPU".into(), "Memory".into()))))
+                    })
                     .child(since_column().child("Since"))
                     .child(div().w(px(84.)).flex_none()),
             )
@@ -100,6 +106,7 @@ impl Shell {
         index: usize,
         project: &Project,
         open: bool,
+        width: Width,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
@@ -148,6 +155,20 @@ impl Shell {
                 )
             })
             .child(div().flex_1())
+            .when(width != Width::Narrow, |header| {
+                // In line with the rows, which have more space between their columns.
+                let usage = usage_columns(self.usage_of(self.inside(project)));
+                header.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .gap(px(14.))
+                        .pr(px(6.))
+                        .text_color(tokens.ink2)
+                        .children(usage)
+                        .child(since_column()),
+                )
+            })
             .child(self.project_tools(project, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.clicked(Area::List, Spot::Header(name.clone()));
@@ -164,7 +185,7 @@ impl Shell {
         &self,
         container: &Container,
         slice: Slice,
-        wide: bool,
+        width: Width,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let tokens = Tokens::of(cx);
@@ -206,7 +227,7 @@ impl Shell {
                     )
                     .child(self.explain(container, &tokens)),
             )
-            .when(wide, |row| {
+            .when(width == Width::Full, |row| {
                 row.child(
                     image_column()
                         .truncate()
@@ -217,6 +238,10 @@ impl Shell {
                 )
             })
             .child(render_port(container, cx))
+            .when(width != Width::Narrow, |row| {
+                let usage = usage_columns(self.usage_of([container]));
+                row.children(usage.map(|column| column.text_color(tokens.ink2)))
+            })
             .child(since_column().text_color(tokens.ink2).child(age(container)))
             .child(self.row_tools(container, cx))
             .on_click(
@@ -236,6 +261,11 @@ impl Shell {
             .when(slice == Slice::Last, |line| line.pb(px(GAP)))
             .child(panel(slice, &tokens).child(row))
             .into_any_element()
+    }
+
+    fn inside(&self, project: &Project) -> impl Iterator<Item = &Container> {
+        let all = self.snapshot.containers.iter();
+        all.filter(|container| container.project == project.name)
     }
 
     pub(super) fn mark(&self, container: &Container, tokens: &Tokens) -> AnyElement {
@@ -334,6 +364,10 @@ impl Shell {
                         .child(self.project_tools(project, cx)),
                 )
                 .child(field("Status").child(state.join(", ")))
+                .children(
+                    self.usage_of(containers.iter().copied())
+                        .map(|(cpu, memory)| field("Uses").child(format!("{cpu} CPU, {memory}"))),
+                )
                 .children(file.map(|file| {
                     field("Compose file").child(
                         div()
@@ -472,10 +506,39 @@ fn image_column() -> Div {
     div().w(px(220.)).flex_none()
 }
 
+fn usage_columns(usage: Option<(String, String)>) -> [Div; 2] {
+    let (cpu, memory) = usage.unwrap_or_default();
+    let column = |width, text: String| div().w(width).flex_none().flex().justify_end().child(text);
+    [column(usage::CPU, cpu), column(usage::MEMORY, memory)]
+}
+
+/// How many columns fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Width {
+    Narrow,
+    /// With CPU and memory.
+    Middle,
+    /// With the image too.
+    Full,
+}
+
+impl Width {
+    fn of(width: f32) -> Self {
+        if width >= layout::SHOW_IMAGE {
+            Self::Full
+        } else if width >= layout::SHOW_USAGE {
+            Self::Middle
+        } else {
+            Self::Narrow
+        }
+    }
+}
+
 fn port_column() -> Div {
     div().w(px(84.)).flex_none()
 }
 
 fn since_column() -> Div {
-    div().w(px(60.)).flex_none()
+    // After numbers that end at the right.
+    div().w(px(68.)).pl(px(8.)).flex_none()
 }

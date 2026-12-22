@@ -171,7 +171,7 @@ impl Shell {
                         .py(px(4.))
                         .child(
                             tight_ring(
-                                link("open-tab", "Open in a tab", cx),
+                                link("open-tab", "Open logs", cx),
                                 self.cursor.is_at(&Spot::OpenTab),
                                 &tokens,
                             )
@@ -208,6 +208,13 @@ impl Shell {
             field("Status", &tokens).child(value().child(state(container))),
             field("Image", &tokens).child(value().child(mono(container.image.clone()))),
         ]);
+        // A tab has a pane for these.
+        if self.nav.active_tab().is_none()
+            && let Some((cpu, memory)) = self.usage_of([container])
+        {
+            fields.push(field("CPU", &tokens).child(value().child(cpu)));
+            fields.push(field("Memory", &tokens).child(value().child(memory)));
+        }
         let ports = layout::open_ports(&container.ports);
         if !ports.is_empty() {
             fields.push(

@@ -12,14 +12,16 @@ mod window {
         saved::Saved,
         shell::Shell,
     };
-    use engine::{Container, ContainerState, EngineError, Outcome, Snapshot};
+    use engine::{
+        Container, ContainerState, Ended, EngineError, LogUpdate, Outcome, ProfileState, Snapshot,
+    };
     use gpui_kit::{
         AnyWindowHandle, App, AppContext, Entity, TestAppContext, Window, point, px, size,
         test::{TestQueryExt, TestWindowExt},
     };
     use tokio::sync::watch;
 
-    use crate::common::{Fake, container, containers, open, snapshot};
+    use crate::common::{Fake, container, containers, lines, open, reading, snapshot};
 
     struct Opened<'a> {
         window: AnyWindowHandle,
@@ -66,15 +68,18 @@ mod window {
 
         fn click(&mut self, label: &str) {
             self.act(|window, cx| {
-                let center = window.find_by_label(label).bounds().center();
-                window.drag(center, center, cx);
+                let bounds = window.find_by_label(label).bounds();
+                // On a row's name. Its center can be a link.
+                let mut at = bounds.center();
+                at.x = at.x.min(bounds.left() + px(100.));
+                window.drag(at, at, cx);
             });
         }
 
         /// Opens a container's tab.
         fn open(&mut self, label: &str) {
             self.click(label);
-            self.click("Open in a tab");
+            self.click("Open logs");
         }
 
         fn press(&mut self, key: &str) {
@@ -489,7 +494,7 @@ mod window {
             app.press(key);
         }
         assert!(app.shows("Details of shop-server-1"));
-        // Open in a tab, the port, the project and then the variables.
+        // Open logs, the port, the project and then the variables.
         for key in ["down", "down", "down", "enter"] {
             app.press(key);
         }
@@ -558,5 +563,218 @@ mod window {
         app.press("tab");
         app.press("enter");
         assert_eq!(app.asked(), ["remove id-shop-admin-1 "]);
+    }
+
+    impl Opened<'_> {
+        /// Open log streams, by container.
+        fn logs(&self) -> Vec<String> {
+            let logs = self.fake.logs.borrow();
+            let open = logs.iter().filter(|(_, send)| !send.is_closed());
+            open.map(|(id, _)| id.clone()).collect()
+        }
+
+        fn write_log(&mut self, update: LogUpdate) {
+            let send = self.fake.logs.borrow().last().unwrap().1.clone();
+            send.try_send(Ok(update)).unwrap();
+            self.cx.run_until_parked();
+        }
+
+        fn wait(&mut self, seconds: u64) {
+            let time = std::time::Duration::from_secs(seconds);
+            self.cx.executor().advance_clock(time);
+            self.cx.run_until_parked();
+        }
+
+        /// The containers whose CPU is read now.
+        fn read(&self) -> Vec<String> {
+            let stats = self.fake.stats.borrow();
+            let open = stats.iter().filter(|(_, send)| !send.is_closed());
+            open.flat_map(|(ids, _)| ids.clone()).collect()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_tab_follows_its_log_until_it_closes(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.click("shop-server-1");
+        app.press("cmd-l");
+        app.shows("Logs");
+        assert_eq!(app.logs(), ["id-shop-server-1"]);
+        assert!(app.shows("Logs") && app.shows("Stats") && app.shows("Details"));
+        app.write_log(lines(&["GET /", "\u{1b}[31mbroken\u{1b}[0m"]));
+        assert!(app.shows("broken"));
+        app.write_log(LogUpdate::Ended(Ended {
+            exit_code: Some(1),
+            ran_for: Some(std::time::Duration::from_secs(2)),
+            at: None,
+            restarting: true,
+        }));
+        assert!(app.shows("Exited 1 after 2 s, restarted"));
+        app.press("ctrl-1");
+        app.shows("Containers");
+        assert_eq!(app.logs().len(), 1, "it goes on behind another tab");
+        app.press("ctrl-2");
+        app.press("cmd-w");
+        app.shows("Containers");
+        app.cx.run_until_parked();
+        assert_eq!(app.logs().len(), 0);
+    }
+
+    #[gpui_kit::test]
+    fn filters_and_copies_lines(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        app.shows("Logs");
+        app.write_log(lines(&["GET /a", "POST /b", "get /c", "done"]));
+        app.press("cmd-f");
+        app.write("GET");
+        assert!(app.shows("2 of 4") && app.shows("get /c") && !app.shows("done"));
+        app.press("cmd-r");
+        assert_eq!(
+            app.asked(),
+            ["Restart shop-server-1"],
+            "shortcuts work while typing"
+        );
+        app.press("escape");
+        assert!(app.shows("done"), "the filter is gone");
+        app.act(|window, cx| {
+            let from = window.find_by_label("GET /a").bounds().center();
+            let to = window.find_by_label("POST /b").bounds().center();
+            window.drag(from, to, cx);
+        });
+        app.press("cmd-c");
+        assert_eq!(app.copied().as_deref(), Some("GET /a\nPOST /b\n"));
+        app.click("POST /b");
+        app.act(|window, cx| {
+            let shift = gpui_kit::Modifiers::shift();
+            window
+                .within("Logs")
+                .click_with_modifiers(3_usize, shift, cx);
+        });
+        app.press("cmd-c");
+        assert_eq!(app.copied().as_deref(), Some("POST /b\nget /c\ndone\n"));
+    }
+
+    #[gpui_kit::test]
+    fn panes_close_and_come_back(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        app.click("Fill the tab with Logs");
+        assert!(app.shows("Logs") && !app.shows("Stats") && !app.shows("Details"));
+        app.press("cmd-0");
+        app.click("Close Logs");
+        assert!(!app.shows("Logs") && app.shows("Stats"));
+        app.press("ctrl-1");
+        app.press("ctrl-2");
+        assert!(!app.shows("Logs"), "a tab remembers its panes");
+        app.press("cmd-l");
+        assert!(app.shows("Logs"));
+    }
+
+    #[gpui_kit::test]
+    fn a_lost_connection_opens_the_log_again(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        app.shows("Logs");
+        app.write_log(lines(&["before"]));
+        let connected = snapshot(containers());
+        let since = time::OffsetDateTime::now_utc();
+        let state = ProfileState::Lost { since };
+        app.send
+            .send(Snapshot {
+                state,
+                ..connected.clone()
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+        assert!(app.shows("before"));
+        app.send.send(connected).unwrap();
+        app.cx.run_until_parked();
+        app.shows("Logs");
+        assert_eq!((app.fake.logs.borrow().len(), app.logs().len()), (2, 1));
+        app.write_log(lines(&["before", "after"]));
+        assert!(app.shows("after"));
+        app.wait(1);
+        assert_eq!(app.read(), ["id-shop-server-1"]);
+        let streams = app.fake.stats.borrow().len();
+        let connected = app.send.borrow().clone();
+        let state = ProfileState::Lost { since };
+        app.send
+            .send(Snapshot {
+                state,
+                ..connected.clone()
+            })
+            .unwrap();
+        app.cx.run_until_parked();
+        app.send.send(connected).unwrap();
+        app.wait(1);
+        assert_eq!(
+            app.fake.stats.borrow().len(),
+            streams + 1,
+            "even when it was short"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn reads_only_what_is_in_view(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.wait(1);
+        assert_eq!(app.read().len(), 5, "all that run: {:?}", app.read());
+        app.click("shop");
+        app.wait(1);
+        assert_eq!(app.read(), ["id-shop-db-1", "id-shop-server-1"]);
+        app.click("shop-server-1");
+        let send = app.fake.stats.borrow().last().unwrap().1.clone();
+        send.try_send(reading("id-shop-server-1", 12.34, 210))
+            .unwrap();
+        app.wait(1);
+        app.click("Open logs");
+        app.wait(1);
+        assert_eq!(app.read(), ["id-shop-server-1"]);
+        let see = |app: &mut Opened<'_>, visibility| {
+            app.cx
+                .simulate_window_visibility_change(app.window, visibility);
+            app.wait(1);
+            app.read().len()
+        };
+        assert_eq!(see(&mut app, gpui_kit::WindowVisibility::Hidden), 0);
+        assert_eq!(see(&mut app, gpui_kit::WindowVisibility::Visible), 1);
+        app.click("Close Stats");
+        app.wait(1);
+        assert!(app.read().is_empty());
+    }
+
+    /// 10,000 lines a second for a minute, as batches of 50 ms.
+    #[gpui_kit::test]
+    fn a_busy_log_stays_small_and_quick(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.open("shop-server-1");
+        app.shows("Logs");
+        let texts: Vec<String> = (0..500)
+            .map(|n| {
+                format!(
+                    "\u{1b}[32mINFO\u{1b}[0m request {n} took {} ms, status 200",
+                    n * 7 % 90
+                )
+            })
+            .collect();
+        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        let mut times: Vec<std::time::Duration> = Vec::new();
+        for _ in 0..1200 {
+            let start = std::time::Instant::now();
+            app.write_log(lines(&texts));
+            app.act(|_, _| ());
+            times.push(start.elapsed());
+        }
+        times.sort();
+        println!("median {:?}, slowest {:?}", times[600], times[1199]);
+        app.press("cmd-f");
+        app.write("request 499 ");
+        assert!(app.shows("100 of 50000"));
+        assert!(
+            times[600] < std::time::Duration::from_millis(100),
+            "{:?}",
+            times[600]
+        );
     }
 }

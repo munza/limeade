@@ -25,6 +25,9 @@ pub struct Tokens {
     pub bad: Rgba,
     pub bad_bg: Rgba,
     pub link: Rgba,
+    /// Only for logs.
+    pub magenta: Rgba,
+    pub cyan: Rgba,
     pub ui_font: SharedString,
     pub ui_size: Pixels,
     pub mono_font: SharedString,
@@ -53,6 +56,8 @@ impl Tokens {
             bad: pick(0xf0_806f, 0xbb_3a28),
             bad_bg: pick(0x38_1f1c, 0xfb_e3df),
             link: pick(0x8a_b8ea, 0x1f_63a8),
+            magenta: pick(0xc9_9be0, 0x8a_3fa8),
+            cyan: pick(0x6c_c5cf, 0x14_7683),
             ui_font: ".SystemUIFont".into(),
             ui_size: px(13.),
             mono_font: "Menlo".into(),

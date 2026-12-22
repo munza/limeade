@@ -1,6 +1,24 @@
 //! Times as people say them.
 
-use time::{Duration, OffsetDateTime};
+use std::sync::OnceLock;
+
+use time::{Duration, OffsetDateTime, UtcOffset};
+
+static HERE: OnceLock<UtcOffset> = OnceLock::new();
+
+/// Finds the time zone. Only possible before the program has a second thread.
+pub fn find_time_zone() {
+    HERE.get_or_init(|| UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC));
+}
+
+/// For example `14:03:59`, on this Mac's clock.
+#[must_use]
+pub(crate) fn clock(at: OffsetDateTime) -> String {
+    let (hour, minute, second) = at
+        .to_offset(HERE.get().copied().unwrap_or(UtcOffset::UTC))
+        .to_hms();
+    format!("{hour:02}:{minute:02}:{second:02}")
+}
 
 /// For example `3 h`. One unit is enough to know how old something is.
 #[must_use]

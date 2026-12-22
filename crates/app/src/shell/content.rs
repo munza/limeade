@@ -1,4 +1,4 @@
-use engine::{Container, Engine, ProfileState};
+use engine::{Engine, ProfileState};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, accesskit::Role, base::TestSupportExt,
@@ -116,46 +116,6 @@ impl Shell {
                     ),
                 )
         })
-    }
-
-    /// A container's tab. Its logs and stats come here too.
-    fn render_container(&self, container: &Container, cx: &mut Context<'_, Self>) -> AnyElement {
-        let tokens = Tokens::of(cx);
-        div()
-            .id("container")
-            .flex_1()
-            .min_h_0()
-            .mb(px(8.))
-            .flex()
-            .flex_col()
-            .rounded(px(9.))
-            .border_1()
-            .border_color(tokens.line)
-            .bg(tokens.pane)
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .p(px(12.))
-                    .child(self.mark(container, &tokens))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(container.name.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .max_w(px(640.))
-                    .child(self.render_fields(container, cx)),
-            )
-            .into_any_element()
     }
 
     fn render_empty(&self, cx: &mut Context<'_, Self>) -> AnyElement {

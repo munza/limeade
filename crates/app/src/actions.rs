@@ -34,6 +34,11 @@ gpui_kit::actions!(
         OpenPort,
         CopyId,
         NextButton,
+        OpenLogs,
+        FilterLogs,
+        FollowLogs,
+        CopyLines,
+        ShowPanes,
     ]
 );
 
@@ -153,11 +158,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Box::new(NextTab)
     }),
     Shortcut::new("Close tab", &["cmd-w"], |_| Box::new(CloseTab)),
-    Shortcut::new("Move up", &["up"], |_| Box::new(MoveUp)),
-    Shortcut::new("Move down", &["down"], |_| Box::new(MoveDown)),
+    Shortcut::new("Move or scroll up", &["up"], |_| Box::new(MoveUp)),
+    Shortcut::new("Move or scroll down", &["down"], |_| Box::new(MoveDown)),
     Shortcut::new("Fold, or move left", &["left"], |_| Box::new(MoveLeft)),
     Shortcut::new("Unfold, or move right", &["right"], |_| Box::new(MoveRight)),
-    Shortcut::new("Show details, then open in a tab", &["enter"], |_| {
+    Shortcut::new("Show details, then open logs", &["enter"], |_| {
         Box::new(Activate)
     })
     .shown("↩"),
@@ -173,6 +178,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     )
     .in_reach(Reach::Dialog)
     .shown("⇥"),
+    Shortcut::new("Open logs", &["cmd-l"], |_| Box::new(OpenLogs)),
+    Shortcut::new("Filter logs", &["cmd-f"], |_| Box::new(FilterLogs)),
+    Shortcut::new("Follow new lines", &["end"], |_| Box::new(FollowLogs)),
+    Shortcut::new("Copy the selected lines", &["cmd-c"], |_| {
+        Box::new(CopyLines)
+    }),
+    Shortcut::new("Show all panes", &["cmd-0"], |_| Box::new(ShowPanes)),
     Shortcut::new("Restart", &["cmd-r"], |_| Box::new(Restart)),
     Shortcut::new("Start or stop", &["cmd-."], |_| Box::new(StartOrStop)),
     Shortcut::new("Remove a stopped container", &["cmd-backspace"], |_| {
@@ -220,6 +232,7 @@ pub fn init(cx: &mut App) {
         Menu::new("Container").items([
             MenuItem::action("Start or Stop", StartOrStop),
             MenuItem::action("Restart", Restart),
+            MenuItem::action("Open Logs", OpenLogs),
             MenuItem::action("Open Port", OpenPort),
             MenuItem::action("Copy ID", CopyId),
             MenuItem::separator(),
@@ -230,6 +243,8 @@ pub fn init(cx: &mut App) {
             MenuItem::action("All Actions…", ShowActions),
             MenuItem::separator(),
             MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
+            MenuItem::action("Show All Panes", ShowPanes),
+            MenuItem::action("Filter Logs", FilterLogs),
             MenuItem::separator(),
             MenuItem::action("Back", GoBack),
             MenuItem::action("Forward", GoForward),

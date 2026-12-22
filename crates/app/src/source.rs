@@ -4,14 +4,16 @@
 use std::{fmt, future::Future, io, pin::Pin};
 
 use engine::{
-    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, Outcome, Plan, Snapshot,
-    Target, Watch,
+    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, LogUpdate, Outcome, Plan,
+    Reading, Snapshot, Target, Watch,
 };
 use futures_util::StreamExt;
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, watch},
 };
+
+const FIRST_LINES: usize = 1_000;
 
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, EngineError>>>>;
 
@@ -21,6 +23,10 @@ pub trait Backend {
     fn details(&self, id: &str) -> Answer<ContainerDetails>;
     /// One outcome per target, as each finishes. The channel closes after the last.
     fn act(&self, action: Action, targets: Vec<Target>) -> mpsc::Receiver<Outcome>;
+    /// A container's log, from its last 1,000 lines on. Dropping the receiver closes it.
+    fn follow(&self, id: &str) -> mpsc::Receiver<Result<LogUpdate, EngineError>>;
+    /// CPU and memory of running containers. Dropping the receiver closes the streams.
+    fn stats(&self, ids: Vec<String>) -> mpsc::Receiver<Reading>;
     fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan>;
     fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed>;
 }
@@ -111,6 +117,29 @@ impl Backend for Live {
             }
         });
         receive
+    }
+
+    fn follow(&self, id: &str) -> mpsc::Receiver<Result<LogUpdate, EngineError>> {
+        let _inside = self.runtime.enter();
+        match self.watch.client() {
+            Ok(client) => client.follow(id, FIRST_LINES),
+            Err(error) => {
+                let (send, receive) = mpsc::channel(1);
+                if send.try_send(Err(error)).is_err() {
+                    tracing::debug!("a new channel took nothing");
+                }
+                receive
+            }
+        }
+    }
+
+    fn stats(&self, ids: Vec<String>) -> mpsc::Receiver<Reading> {
+        let _inside = self.runtime.enter();
+        match self.watch.client() {
+            Ok(client) => client.stats(ids),
+            // Closed at once. The next connection asks again.
+            Err(_not_connected) => mpsc::channel(1).1,
+        }
     }
 
     fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan> {

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use colima_gui::{
     actions, assets::AppAssets, layout, saved::Saved, settings::Settings, shell::Shell,
-    source::Source,
+    source::Source, when,
 };
 use engine::{Config, Engine, HostEnv};
 use gpui_kit::{
@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 fn main() -> ExitCode {
+    when::find_time_zone();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_max_level(tracing::Level::WARN)

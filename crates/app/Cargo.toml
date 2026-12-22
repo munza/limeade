@@ -11,7 +11,7 @@ engine.workspace = true
 futures-util.workspace = true
 gpui-kit.workspace = true
 serde.workspace = true
-time.workspace = true
+time = { workspace = true, features = ["local-offset"] }
 tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true

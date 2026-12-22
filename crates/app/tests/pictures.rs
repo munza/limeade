@@ -9,9 +9,10 @@
 
 mod common;
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use colima_gui::{saved::Saved, theme::Tokens};
+use engine::{Ended, LogUpdate};
 use gpui_kit::{
     HeadlessAppContext, WindowAppearance, px, size,
     test::{TestQueryExt, TestWindowExt},
@@ -30,7 +31,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 13] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 16] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -60,7 +61,28 @@ fn main() {
             WindowAppearance::Light,
             1200.,
             false,
-            &["shop-server-1", "Open in a tab"],
+            &["shop-server-1", "Open logs"],
+        ),
+        (
+            "logs",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["shop-server-1", "Open logs"],
+        ),
+        (
+            "filter",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["shop-server-1", "Open logs", "key:cmd-f", "type:get"],
+        ),
+        (
+            "panes-narrow",
+            WindowAppearance::Dark,
+            900.,
+            false,
+            &["shop-server-1", "Open logs"],
         ),
         (
             "remove",
@@ -116,13 +138,14 @@ fn main() {
             sidebar_hidden: hidden,
             ..Saved::default()
         };
+        let fake = Fake::default();
         let opening = cx.update(|cx| {
             common::open(
                 size(px(width), px(if width < 1000. { 600. } else { 700. })),
                 saved,
                 None,
                 snapshots,
-                Fake::default(),
+                fake.clone(),
                 cx,
             )
         });
@@ -141,6 +164,8 @@ fn main() {
                 window.render_frame(cx);
                 if let Some(key) = label.strip_prefix("key:") {
                     window.press(key, cx);
+                } else if let Some(text) = label.strip_prefix("type:") {
+                    window.input(text, cx);
                 } else {
                     let center = window.find_by_label(label).bounds().center();
                     window.drag(center, center, cx);
@@ -149,6 +174,25 @@ fn main() {
             .expect("the window is open");
             cx.run_until_parked();
         }
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .expect("the window is open");
+        // The numbers of a minute, for all that are read.
+        for second in 0..40_u32 {
+            cx.advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            for (ids, send) in fake.stats.borrow().iter() {
+                for id in ids {
+                    let cpu = 12. + f64::from(second * 7 % 11);
+                    drop(send.try_send(common::reading(id, cpu, 210 + u64::from(second))));
+                }
+            }
+        }
+        for (_, send) in fake.logs.borrow().iter() {
+            for update in log() {
+                send.try_send(Ok(update)).expect("the log is open");
+            }
+        }
+        cx.advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         let picture = cx
             .capture_screenshot(window)
@@ -157,6 +201,31 @@ fn main() {
             .save(folder.join(format!("{name}.png")))
             .expect("the picture can be written");
     }
+}
+
+fn log() -> [LogUpdate; 3] {
+    let long = "a long line that wraps ".repeat(9);
+    let ended = Ended {
+        exit_code: Some(1),
+        ran_for: Some(Duration::from_secs(2)),
+        at: None,
+        restarting: true,
+    };
+    [
+        common::lines(&[
+            "\u{1b}[32mINFO\u{1b}[0m  starting on port 5000",
+            "\u{1b}[33mWARN\u{1b}[0m  \u{1b}[2mcache\u{1b}[0m is cold",
+            "\u{1b}[1;31mERROR\u{1b}[0m could not reach the database",
+        ]),
+        LogUpdate::Ended(ended),
+        common::lines(&[
+            "\u{1b}[32mINFO\u{1b}[0m  starting on port 5000",
+            "\u{1b}[36mGET\u{1b}[0m /books 200 12 ms",
+            "\u{1b}[35mPOST\u{1b}[0m /basket 201 48 ms",
+            &long,
+            "\u{1b}[36mGET\u{1b}[0m /health 200 1 ms",
+        ]),
+    ]
 }
 
 trait Ready<T> {

@@ -6,8 +6,9 @@ use gpui_kit::{Action, ClipboardItem, Context, Window};
 use super::{Shell, keyboard::Spot};
 use crate::{
     actions::{
-        self, CloseTab, CopyId, GoBack, GoForward, GoToContainers, NextTab, OpenPort, PreviousTab,
-        Quit, Remove, Restart, Search, ShowShortcuts, StartOrStop, ToggleSidebar,
+        self, CloseTab, CopyId, CopyLines, FilterLogs, FollowLogs, GoBack, GoForward,
+        GoToContainers, NextTab, OpenLogs, OpenPort, PreviousTab, Quit, Remove, Restart, Search,
+        ShowPanes, ShowShortcuts, StartOrStop, ToggleSidebar,
     },
     layout,
     nav::{Filter, Place},
@@ -64,7 +65,7 @@ impl Shell {
     /// The container that a shortcut works on: the open tab, the focused row, or the one in the
     /// details.
     pub(super) fn current(&self) -> Option<&Container> {
-        let id = match (self.nav.active_tab(), self.cursor.focused(), &self.selected) {
+        let id = match (self.nav.active_tab(), self.focused(), &self.selected) {
             (Some(tab), ..) => &tab.id,
             (_, Some(Spot::Container(id)), _) => id,
             // A project's line has the focus, and that is not a container.
@@ -76,11 +77,7 @@ impl Shell {
     }
 
     fn current_project(&self) -> Option<&Project> {
-        let name = match (
-            self.current(),
-            self.cursor.focused(),
-            &self.nav.open().filter,
-        ) {
+        let name = match (self.current(), self.focused(), &self.nav.open().filter) {
             (Some(container), ..) => container.project.clone(),
             (_, Some(Spot::Header(name)), _) => name.clone(),
             (.., Filter::Project(name)) => Some(name.clone()),
@@ -123,15 +120,16 @@ impl Shell {
                 entries.push(entry("Force stop", act(Act::Kill)));
             }
         }
-        if self.nav.active_tab().is_none() {
-            if self
+        if self.nav.active_tab().is_none()
+            && self
                 .selected
                 .as_ref()
                 .is_none_or(|selected| selected.id != container.id)
-            {
-                entries.push(entry("Show details", Run::Details(id())));
-            }
-            entries.push(entry("Open in a tab", Run::Tab(id())));
+        {
+            entries.push(entry("Show details", Run::Details(id())));
+        }
+        if self.log_in_view() != Some(&container.id) {
+            entries.push(entry("Open logs", Run::Tab(id())).key(|| Box::new(OpenLogs)));
         }
         for (index, port) in layout::open_ports(&container.ports).into_iter().enumerate() {
             let open = entry(format!("Open localhost:{port}"), Run::Port(port));
@@ -196,6 +194,15 @@ impl Shell {
                 .then(|| window("Forward", || Box::new(GoForward))),
             several.then(|| window("Next tab", || Box::new(NextTab))),
             several.then(|| window("Previous tab", || Box::new(PreviousTab))),
+            self.log_in_view()
+                .map(|_| window("Filter logs", || Box::new(FilterLogs))),
+            self.log_in_view()
+                .map(|_| window("Follow new lines", || Box::new(FollowLogs))),
+            self.has_selected_lines()
+                .then(|| window("Copy the selected lines", || Box::new(CopyLines))),
+            self.nav
+                .active_tab()
+                .map(|_| window("Show all panes", || Box::new(ShowPanes))),
             self.nav
                 .active_tab()
                 .map(|_| window("Close tab", || Box::new(CloseTab))),

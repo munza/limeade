@@ -3,7 +3,7 @@
 
 use gpui_kit::{Context, Window};
 
-use super::Shell;
+use super::{Shell, panes::Pane};
 use crate::{
     layout,
     list::Item,
@@ -48,7 +48,7 @@ impl Cursor {
     }
 
     /// Where the keys act, if they are in use.
-    pub(super) fn focused(&self) -> Option<&Spot> {
+    fn focused(&self) -> Option<&Spot> {
         self.spot().filter(|_| self.shown)
     }
 
@@ -70,6 +70,21 @@ impl Cursor {
 }
 
 impl Shell {
+    /// Where the keys act. The log has no spots: there they scroll.
+    pub(super) fn focused(&self) -> Option<&Spot> {
+        let in_log = self.nav.active_tab().is_some() && self.cursor.area == Area::List;
+        self.cursor.focused().filter(|_| !in_log)
+    }
+
+    pub(super) fn cursor_in(&self, pane: Pane) -> bool {
+        let area = match pane {
+            Pane::Logs => Area::List,
+            Pane::Details => Area::Details,
+            Pane::Stats => return false,
+        };
+        self.cursor.shown && self.cursor.area == area
+    }
+
     fn spots(&self, area: Area) -> Vec<Spot> {
         match area {
             Area::Sidebar if self.saved.sidebar_hidden => vec![],
@@ -82,7 +97,10 @@ impl Shell {
             }
             Area::List if self.nav.active_tab().is_some() || !self.is_readable() => vec![],
             Area::List => self.items.iter().filter_map(spot_of).collect(),
-            Area::Details => self.detail_spots(),
+            Area::Details => match self.nav.active_tab() {
+                Some(tab) if !self.panes(&tab.id).shows(Pane::Details) => vec![],
+                _ => self.detail_spots(),
+            },
         }
     }
 
@@ -112,7 +130,12 @@ impl Shell {
 
     /// After the list or the place changed: a spot that is gone gives way to the next one.
     pub(super) fn sync_cursor(&mut self) {
+        let tab = self.nav.active_tab().map(|tab| self.panes(&tab.id));
         for area in [Area::Sidebar, Area::List, Area::Details] {
+            if area == Area::List && tab.is_some() {
+                // For when the list is back.
+                continue;
+            }
             let spots = self.spots(area);
             let now = &mut self.cursor.spots[area as usize];
             if let Some((index, spot)) = now.take() {
@@ -121,10 +144,10 @@ impl Shell {
                 *now = spots.into_iter().nth(index).map(|spot| (index, spot));
             }
         }
-        let tab = self.nav.active_tab().is_some();
         self.cursor.area = match self.cursor.area {
-            Area::List if tab => Area::Details,
-            Area::Details if !tab && self.selected.is_none() => Area::List,
+            Area::List if tab.is_some_and(|tab| !tab.shows(Pane::Logs)) => Area::Details,
+            Area::Details if tab.is_some_and(|tab| !tab.shows(Pane::Details)) => Area::List,
+            Area::Details if tab.is_none() && self.selected.is_none() => Area::List,
             Area::Sidebar if self.saved.sidebar_hidden => Area::List,
             area => area,
         };
@@ -140,6 +163,10 @@ impl Shell {
 
     pub(super) fn step(&mut self, by: isize, cx: &mut Context<'_, Self>) {
         let area = self.cursor.area;
+        if area == Area::List && self.log_in_view().is_some() {
+            self.cursor.shown = true;
+            return self.scroll_log(by, cx);
+        }
         let spots = self.spots(area);
         let index = match &self.cursor.spots[area as usize] {
             Some((index, _)) => index
@@ -181,6 +208,11 @@ impl Shell {
 
     /// Goes to an area, at the place it was left.
     fn enter(&mut self, area: Area, cx: &mut Context<'_, Self>) {
+        if area == Area::List && self.log_in_view().is_some() {
+            self.cursor.area = area;
+            self.cursor.shown = true;
+            return cx.notify();
+        }
         let index = self.cursor.spots[area as usize]
             .as_ref()
             .map(|(index, _)| *index);
@@ -205,7 +237,7 @@ impl Shell {
 
     /// Left and right fold and unfold first, and then move to the next area.
     pub(super) fn sideways(&mut self, right: bool, cx: &mut Context<'_, Self>) {
-        match self.cursor.focused().cloned() {
+        match self.focused().cloned() {
             Some(Spot::Projects(Filter::Project(name))) => {
                 let rows = tree::rows(&self.projects, &self.order, &self.folds_here());
                 let row = rows.iter().find(|row| row.name.as_ref() == Some(&name));
@@ -218,7 +250,7 @@ impl Shell {
             }
             _ => {}
         }
-        let tab = self.nav.active_tab().is_some();
+        let tab = self.nav.active_tab().is_some() && self.log_in_view().is_none();
         let to = match (self.cursor.area, right) {
             (Area::Sidebar, true) if tab => Area::Details,
             (Area::Sidebar, true) => Area::List,
@@ -231,7 +263,7 @@ impl Shell {
     }
 
     pub(super) fn activate(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(spot) = self.cursor.focused().cloned() else {
+        let Some(spot) = self.focused().cloned() else {
             return;
         };
         match spot {

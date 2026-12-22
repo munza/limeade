@@ -10,8 +10,8 @@ use colima_gui::{
 };
 use engine::{
     Action, Config, Confirmed, Container, ContainerDetails, ContainerState, Engine, EngineError,
-    Group, Health, HostEnv, Loop, Outcome, Plan, Port, ProfileState, Secret, Snapshot, Target,
-    Variable,
+    Group, Health, HostEnv, LogLine, LogStream, LogUpdate, Loop, Outcome, Plan, Port, ProfileState,
+    Reading, Secret, Snapshot, Stats, Target, Variable,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, Size, Task, WindowBounds,
@@ -112,6 +112,9 @@ fn details() -> Result<ContainerDetails, EngineError> {
     })
 }
 
+/// The containers that are read, and where the readings go.
+type StatsSender = (Vec<String>, mpsc::Sender<Reading>);
+type LogSender = mpsc::Sender<Result<LogUpdate, EngineError>>;
 type Acting = (Vec<Target>, mpsc::Sender<Outcome>);
 
 /// Takes the engine's place: notes what is asked, and answers when the test says so.
@@ -121,6 +124,9 @@ pub(crate) struct Fake {
     /// Actions that wait for their outcomes.
     pub(crate) acting: Rc<RefCell<Vec<Acting>>>,
     pub(crate) token: Rc<RefCell<String>>,
+    /// Open logs, by container.
+    pub(crate) logs: Rc<RefCell<Vec<(String, LogSender)>>>,
+    pub(crate) stats: Rc<RefCell<Vec<StatsSender>>>,
 }
 
 impl Backend for Fake {
@@ -139,6 +145,18 @@ impl Backend for Fake {
             .push(format!("{action:?} {}", names.join(" ")));
         let (send, receive) = mpsc::channel(16);
         self.acting.borrow_mut().push((targets, send));
+        receive
+    }
+
+    fn follow(&self, id: &str) -> mpsc::Receiver<Result<LogUpdate, EngineError>> {
+        let (send, receive) = mpsc::channel(4);
+        self.logs.borrow_mut().push((id.to_owned(), send));
+        receive
+    }
+
+    fn stats(&self, ids: Vec<String>) -> mpsc::Receiver<Reading> {
+        let (send, receive) = mpsc::channel(64);
+        self.stats.borrow_mut().push((ids, send));
         receive
     }
 
@@ -164,6 +182,29 @@ impl Backend for Fake {
         } else {
             Confirmed::Changed(plan)
         })))
+    }
+}
+
+/// Lines as a program writes them, one a second.
+pub(crate) fn lines(texts: &[&str]) -> LogUpdate {
+    let start = OffsetDateTime::UNIX_EPOCH + Duration::days(20_454);
+    let line = |(index, text): (i64, &&str)| LogLine {
+        stream: LogStream::Stdout,
+        at: Some(start + Duration::seconds(index)),
+        text: (*text).to_owned(),
+        cut: false,
+    };
+    LogUpdate::Lines((0..).zip(texts).map(line).collect())
+}
+
+pub(crate) fn reading(id: &str, cpu_percent: f64, megabytes: u64) -> Reading {
+    Reading {
+        id: id.to_owned(),
+        stats: Stats {
+            cpu_percent,
+            memory: megabytes << 20,
+            memory_limit: 8 << 30,
+        },
     }
 }
 

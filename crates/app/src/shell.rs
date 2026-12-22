@@ -6,9 +6,12 @@ mod containers;
 mod content;
 mod details;
 mod keyboard;
+mod logs;
 mod overlay;
+mod panes;
 mod sidebar;
 mod tabs;
+mod usage;
 
 use std::{
     cell::Cell,
@@ -26,13 +29,17 @@ use gpui_kit::{
 use acting::{Busy, Removal};
 use details::{Loaded, Selected};
 use keyboard::Cursor;
+use logs::LogPane;
 use overlay::Overlay;
+use panes::Panes;
+use usage::Usage;
 
 use crate::{
     actions::{
-        Activate, CloseTab, CopyId, Dismiss, GoBack, GoForward, GoToContainers, GoToTab, MoveDown,
-        MoveLeft, MoveRight, MoveUp, NextButton, NextTab, OpenPort, PreviousTab, Remove, Restart,
-        Search, ShowActions, ShowShortcuts, StartOrStop, ToggleSidebar,
+        Activate, CloseTab, CopyId, CopyLines, Dismiss, FilterLogs, FollowLogs, GoBack, GoForward,
+        GoToContainers, GoToTab, MoveDown, MoveLeft, MoveRight, MoveUp, NextButton, NextTab,
+        OpenLogs, OpenPort, PreviousTab, Remove, Restart, Search, ShowActions, ShowPanes,
+        ShowShortcuts, StartOrStop, ToggleSidebar,
     },
     layout,
     list::{self, Item},
@@ -73,6 +80,10 @@ pub struct Shell {
     failed: BTreeMap<String, EngineError>,
     removal: Option<Removal>,
     overlay: Option<Overlay>,
+    /// Of the open tabs that were looked at.
+    logs: BTreeMap<String, LogPane>,
+    panes: BTreeMap<String, Panes>,
+    usage: Usage,
     cursor: Cursor,
     /// The place of the keys has to come into view with the next frame.
     reveal: Cell<bool>,
@@ -109,8 +120,21 @@ impl Shell {
                     height: bounds.size.height.into(),
                 });
                 this.save_soon(cx);
+                this.usage_soon(cx);
                 cx.notify();
             }),
+            {
+                let this = cx.weak_entity();
+                window.observe_window_visibility(move |visibility, _, cx| {
+                    let told = this.update(cx, |this, cx| {
+                        this.usage.unseen = !visibility.is_visible();
+                        this.usage_soon(cx);
+                    });
+                    if told.is_err() {
+                        tracing::debug!("a window without a view changed");
+                    }
+                })
+            },
             // Closing the window ends the view, and with it a save that is still waiting.
             cx.on_release(|this, _| this.save_now()),
             cx.on_app_quit(|this, _| {
@@ -163,6 +187,9 @@ impl Shell {
             failed: BTreeMap::new(),
             removal: None,
             overlay: None,
+            logs: BTreeMap::new(),
+            panes: BTreeMap::new(),
+            usage: Usage::new(window.is_visible(), cx.background_executor().clone()),
             cursor: Cursor::default(),
             reveal: Cell::new(false),
             sidebar_scroll: ScrollHandle::new(),
@@ -174,6 +201,12 @@ impl Shell {
             _subscriptions: subscriptions,
         };
         shell.show(snapshot, cx);
+        let scrolled = cx.weak_entity();
+        shell.list.set_scroll_handler(move |_, _, cx| {
+            if scrolled.update(cx, |this, cx| this.usage_soon(cx)).is_err() {
+                tracing::debug!("scrolled a list without a window");
+            }
+        });
         shell
     }
 
@@ -189,13 +222,21 @@ impl Shell {
     }
 
     fn show(&mut self, snapshot: Snapshot, cx: &mut Context<'_, Self>) {
+        let was_connected = self.is_connected();
         self.snapshot = snapshot;
+        if self.is_connected() && !was_connected {
+            // Their streams ended with the last connection.
+            for pane in self.logs.values_mut() {
+                pane.stale = true;
+            }
+            self.forget_streams();
+        }
         self.projects = self.source.engine.projects(&self.snapshot.containers);
         self.order.update(&self.projects);
         self.settle();
         self.names = list::names(&self.snapshot.containers);
         // In any other state an empty list says nothing about what exists.
-        if self.snapshot.state == ProfileState::Connected {
+        if self.is_connected() {
             for project in &self.projects {
                 if self.seen.insert(project.name.clone())
                     && project.status == ContainerStatus::Stopped
@@ -249,6 +290,7 @@ impl Shell {
         self.items = items;
         self.sync_cursor();
         self.sync_details(cx);
+        self.usage_soon(cx);
         cx.notify();
     }
 
@@ -321,8 +363,13 @@ impl Shell {
         self.moved(cx);
     }
 
+    /// Opens a container's tab, with its log.
     fn open(&mut self, container: &Container, cx: &mut Context<'_, Self>) {
         let name = self.title(container);
+        self.panes
+            .entry(container.id.clone())
+            .or_default()
+            .show(panes::Pane::Logs);
         self.go(
             Place::Container(Tab {
                 id: container.id.clone(),
@@ -362,6 +409,10 @@ impl Shell {
             .get(self.nav.profile())
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn is_connected(&self) -> bool {
+        self.snapshot.state == ProfileState::Connected
     }
 
     /// Whether there is a list, even one that is out of date.
@@ -445,6 +496,7 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.sync_logs(window, cx);
         let tokens = Tokens::of(cx);
         let hidden = self.saved.sidebar_hidden;
         div()
@@ -455,7 +507,7 @@ impl Render for Shell {
                     this.close_removal(window, cx);
                 } else if this.overlay.is_some() {
                     this.close_overlay(window, cx);
-                } else {
+                } else if !this.leave_filter(window, cx) {
                     this.close_details(cx);
                 }
             }))
@@ -498,6 +550,19 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &MoveLeft, _, cx| this.sideways(false, cx)))
             .on_action(cx.listener(|this, _: &MoveRight, _, cx| this.sideways(true, cx)))
             .on_action(cx.listener(|this, _: &Activate, window, cx| this.activate(window, cx)))
+            .on_action(cx.listener(|this, _: &FilterLogs, window, cx| {
+                this.focus_filter(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FollowLogs, _, cx| this.follow_log(cx)))
+            .on_action(cx.listener(|this, _: &CopyLines, _, cx| this.copy_lines(cx)))
+            .on_action(cx.listener(|this, _: &ShowPanes, _, cx| {
+                if let Some(id) = this.nav.active_tab().map(|tab| tab.id.clone()) {
+                    this.change_panes(&id, Panes::show_all, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, action: &OpenLogs, window, cx| {
+                this.press(action, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &NextButton, window, cx| {
                 this.next_button(window, cx);
             }))
