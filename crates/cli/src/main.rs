@@ -7,6 +7,7 @@ mod commands;
 mod failure;
 mod output;
 mod profile;
+mod resources;
 mod tools;
 mod view;
 

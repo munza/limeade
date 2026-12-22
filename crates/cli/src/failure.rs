@@ -66,14 +66,13 @@ impl Failure {
     }
 
     /// Only a person can go on from here.
-    pub(crate) fn name_needed(profile: &str) -> Self {
+    pub(crate) fn name_needed(profile: &str, command: &str) -> Self {
         Self::own(
             "name_needed",
             4,
             "Nothing was deleted, because this deletes data".into(),
             &format!(
-                "Ask the user to run this in a terminal: colimactl --profile {profile} profile \
-                 delete --delete-data"
+                "Ask the user to run this in a terminal: colimactl --profile {profile} {command}"
             ),
         )
     }
@@ -133,6 +132,9 @@ fn codes(code: ErrorCode) -> (&'static str, u8) {
         ErrorCode::InvalidSize => ("invalid_size", 1),
         ErrorCode::ProfileExists => ("profile_exists", 1),
         ErrorCode::LastProfile => ("last_profile", 1),
+        ErrorCode::NoSuchResource => ("no_such_resource", 1),
+        ErrorCode::AmbiguousResource => ("ambiguous_resource", 1),
+        ErrorCode::InUse => ("in_use", 1),
         ErrorCode::NameNeeded => ("name_needed", 4),
         ErrorCode::DiskLocked => ("disk_locked", 3),
         ErrorCode::WrongRuntime => ("wrong_runtime", 3),
@@ -171,6 +173,9 @@ mod tests {
             (E::ContainerStopped, "container_stopped", 1),
             (E::ToolFailed, "tool_failed", 3),
             (E::InstallFailed, "install_failed", 3),
+            (E::NoSuchResource, "no_such_resource", 1),
+            (E::AmbiguousResource, "ambiguous_resource", 1),
+            (E::InUse, "in_use", 1),
             (E::Busy, "busy", 6),
             (E::InvalidName, "invalid_name", 1),
             (E::InvalidSize, "invalid_size", 1),

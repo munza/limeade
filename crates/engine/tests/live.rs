@@ -5,19 +5,17 @@
 mod live {
     use std::{collections::BTreeSet, process::Command};
 
-    use engine::{Config, Engine, HostEnv, Loop, ProfileState};
+    use engine::{Config, Engine, HostEnv, Loop, ProfileState, ResourceKind};
 
     fn docker_ids(engine: &Engine) -> BTreeSet<String> {
+        docker_lines(engine, &["ps", "--all", "--quiet", "--no-trunc"])
+    }
+
+    fn docker_lines(engine: &Engine, args: &[&str]) -> BTreeSet<String> {
         let docker = engine.host().docker.clone().expect("docker is installed");
         let output = Command::new(docker)
-            .args([
-                "--context",
-                "colima",
-                "ps",
-                "--all",
-                "--quiet",
-                "--no-trunc",
-            ])
+            .args(["--context", "colima"])
+            .args(args)
             .output()
             .unwrap();
         assert!(
@@ -49,6 +47,38 @@ mod live {
     #[ignore = "needs a running Colima"]
     async fn lists_the_same_containers_as_docker() {
         check(&Engine::discover().unwrap()).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a running Colima"]
+    async fn lists_the_same_volumes_images_and_networks_as_docker() {
+        let engine = Engine::discover().unwrap();
+        let client = engine.connect("default").await.unwrap();
+        for (kind, args) in [
+            (ResourceKind::Volume, &["volume", "ls", "--quiet"][..]),
+            (
+                ResourceKind::Image,
+                &["image", "ls", "--all", "--quiet", "--no-trunc"],
+            ),
+            (
+                ResourceKind::Network,
+                &[
+                    "network",
+                    "ls",
+                    "--quiet",
+                    "--no-trunc",
+                    "--filter",
+                    "type=custom",
+                ],
+            ),
+        ] {
+            let all = engine.resources(&client, kind).await.unwrap();
+            let ids: BTreeSet<_> = all.iter().map(|one| one.id.clone()).collect();
+            assert_eq!(ids, docker_lines(&engine, args), "{kind:?}");
+            assert_eq!(ids.len(), all.len());
+        }
+        let sizes = engine.volume_sizes(&client).await.unwrap();
+        assert!(sizes.values().any(|size| *size > 0));
     }
 
     #[tokio::test]

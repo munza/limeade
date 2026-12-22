@@ -7,7 +7,7 @@ mod cli {
         time::Duration,
     };
 
-    use testkit::{FakeColima, FakeDocker, SECRET, Value, container, json};
+    use testkit::{FakeColima, FakeDocker, SECRET, Value, container, image, json, network, volume};
     use tokio::process::Command;
 
     fn command(colima: &FakeColima, args: &[&str]) -> Command {
@@ -682,6 +682,149 @@ mod cli {
 
     /// Only reads. `tools install` is tested in the engine, where it cannot reach the Homebrew of
     /// the Mac that runs this.
+    /// A project with an image, a network and 4 volumes. Only its database runs.
+    fn resources() -> (FakeColima, FakeDocker) {
+        let colima = FakeColima::new();
+        let docker = FakeDocker::start(&colima.socket());
+        colima.running("default");
+        let config = colima.home().join(".config/colima-gui");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("config.toml"), "rebuildable = [\"-venv$\"]").unwrap();
+        let mut db = container("db", "running");
+        db["ImageID"] = json!("sha256:pg");
+        db["Labels"] = json!({ "com.docker.compose.project": "shop" });
+        db["Mounts"] = json!([{
+            "Type": "volume", "Name": "main", "Source": "/v", "Destination": "/data", "RW": true,
+        }]);
+        docker.set(&[db]);
+        docker.set_resources(
+            "volumes",
+            &[
+                volume("main", None),
+                volume("app-venv", Some("shop")),
+                volume("old_postgres", Some("shop")),
+                volume("cache", None),
+            ],
+        );
+        docker.set_resources(
+            "images",
+            &[
+                image("sha256:pg", &["postgres:17"], None),
+                image("sha256:app", &["app:1", "team/app:2"], Some("shop")),
+                image(
+                    &format!("sha256:{}", "0123456789abcdef".repeat(4)),
+                    &[],
+                    None,
+                ),
+            ],
+        );
+        let own = ["bridge", "host", "none"].map(|name| network(name, name, None));
+        let mut networks = own.to_vec();
+        networks.push(network("n1", "shop_default", Some("shop")));
+        docker.set_resources("networks", &networks);
+        (colima, docker)
+    }
+
+    #[tokio::test]
+    async fn lists_volumes_images_and_networks() {
+        let (colima, _docker) = resources();
+        let list = async |args: &[&str]| {
+            let (code, value) = json(&colima, args).await;
+            assert_eq!(code, 0, "{value}");
+            value["data"]["items"].as_array().unwrap().clone()
+        };
+        let brief = |items: &[Value]| -> Vec<String> {
+            let line = |item: &Value| {
+                let text = |key: &str| item[key].as_str().unwrap_or("-").to_owned();
+                format!("{} {} {}", text("name"), text("project"), text("status"))
+            };
+            items.iter().map(line).collect()
+        };
+        let volumes = list(&["volumes"]).await;
+        assert_eq!(
+            brief(&volumes),
+            [
+                "app-venv shop rebuildable",
+                "cache - unknown",
+                "main shop in_use",
+                "old_postgres shop likely_data"
+            ]
+        );
+        assert_eq!(volumes[2]["used_by"], json!(["db"]));
+        assert_eq!(volumes[2]["likely_data"], true);
+        assert_eq!(volumes[0]["size_bytes"], Value::Null);
+        assert_eq!(list(&["volumes", "--sizes"]).await[0]["size_bytes"], 5000);
+        let removable = list(&["volumes", "--removable"]).await;
+        assert_eq!(brief(&removable), ["app-venv shop rebuildable"]);
+        assert_eq!(
+            brief(&list(&["images"]).await),
+            [
+                "<none> 0123456789ab - unused",
+                "app:1 shop unused",
+                "postgres:17 shop in_use"
+            ]
+        );
+        let networks = list(&["networks", "--project", "shop"]).await;
+        assert_eq!(brief(&networks), ["shop_default shop unused"]);
+        let text = run(&colima, &["images"]).await;
+        let text = String::from_utf8(text.stdout).unwrap();
+        assert!(text.contains("7000 B") || text.contains("6 KB"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn removes_an_image_with_all_its_names_in_two_steps() {
+        let (colima, docker) = resources();
+        let (code, plan) = json(&colima, &["images", "rm", "app:1", "0123"]).await;
+        assert_eq!(code, 4);
+        assert!(
+            plan["data"]["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("team/app:2")
+        );
+        assert!(docker.changes().is_empty());
+        let token = plan["data"]["confirm"].as_str().unwrap();
+        let args = ["images", "rm", "0123", "team/app:2", "--confirm", token];
+        let (code, done) = json(&colima, &args).await;
+        assert_eq!(code, 0, "{done}");
+        let changes = docker.changes();
+        assert_eq!(changes.len(), 3, "{changes:?}");
+        assert!(changes.iter().all(|change| change.contains("noprune=true")));
+        assert!(changes.iter().all(|change| !change.contains("force=true")));
+        assert_eq!(
+            json(&colima, &["images", "rm", "postgres:17"]).await.1["error"]["code"],
+            "in_use"
+        );
+        assert_eq!(
+            json(&colima, &["images", "rm", "x"]).await.1["error"]["code"],
+            "no_such_resource"
+        );
+    }
+
+    #[tokio::test]
+    async fn volumes_with_data_need_a_person() {
+        let (colima, docker) = resources();
+        for name in ["old_postgres", "cache"] {
+            let (code, plan) = json(&colima, &["volumes", "rm", name]).await;
+            assert_eq!(
+                (code, plan["error"]["code"].as_str()),
+                (4, Some("name_needed"))
+            );
+            assert_eq!(plan["data"]["confirm"], Value::Null, "no token for data");
+            let fix = plan["error"]["fix"].as_str().unwrap();
+            assert!(fix.ends_with(&format!("volumes rm {name}")), "{fix}");
+        }
+        let both = json(&colima, &["volumes", "rm", "cache", "app-venv"]).await;
+        assert_eq!(both.1["error"]["code"], "name_needed");
+        assert!(docker.changes().is_empty());
+
+        let plan = json(&colima, &["volumes", "rm", "app-venv"]).await.1;
+        let token = plan["data"]["confirm"].as_str().unwrap();
+        let args = ["volumes", "rm", "app-venv", "--confirm", token];
+        assert_eq!(json(&colima, &args).await.0, 0);
+        assert_eq!(docker.changes().len(), 1);
+    }
+
     #[tokio::test]
     async fn lists_the_tools() {
         let (colima, _docker) = running();

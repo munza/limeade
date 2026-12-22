@@ -86,6 +86,7 @@ pub(crate) fn snapshot(containers: Vec<Container>) -> Snapshot {
         state: ProfileState::Connected,
         taken_at: None,
         containers: Arc::from(containers),
+        resource_changes: 0,
     }
 }
 
@@ -267,6 +268,7 @@ impl Backend for Fake {
             state: ProfileState::Connecting,
             taken_at: None,
             containers: Arc::from([]),
+            resource_changes: 0,
         });
         self.switched.borrow_mut().push((profile.into(), send));
         receive
@@ -430,6 +432,7 @@ impl Fake {
             items: ids.into_iter().map(target).collect(),
             warnings: vec!["It keeps data in an unnamed volume.".into()],
             token: self.token.borrow().clone(),
+            type_name: None,
         }
     }
 }

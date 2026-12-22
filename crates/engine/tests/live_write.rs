@@ -6,7 +6,8 @@ mod live_write {
     use std::{process::Command, time::Duration};
 
     use engine::{
-        Action, Client, Confirmed, Container, Engine, ErrorCode, LogUpdate, Outcome, Target,
+        Action, Client, Confirmed, Container, Engine, ErrorCode, LogUpdate, Outcome, ResourceKind,
+        Target, find_resource,
     };
     use futures_util::StreamExt;
 
@@ -16,6 +17,8 @@ mod live_write {
         image: String,
         containers: Vec<String>,
         volumes: Vec<String>,
+        images: Vec<String>,
+        networks: Vec<String>,
     }
 
     impl Made {
@@ -26,6 +29,8 @@ mod live_write {
                 image: String::new(),
                 containers: vec![],
                 volumes: vec![],
+                images: vec![],
+                networks: vec![],
             };
             let images = made
                 .docker(&["images", "--format", "{{.Repository}}:{{.Tag}}"])
@@ -70,6 +75,46 @@ mod live_write {
             id
         }
 
+        fn volume(&mut self, name: &str) -> String {
+            let name = format!("colima-gui-test-{name}-{}", std::process::id());
+            let label = "colima-gui.test=1";
+            self.docker(&["volume", "create", "--label", label, &name])
+                .unwrap();
+            self.volumes.push(name.clone());
+            name
+        }
+
+        fn network(&mut self, name: &str) -> String {
+            let name = format!("colima-gui-test-{name}-{}", std::process::id());
+            let label = "colima-gui.test=1";
+            self.docker(&["network", "create", "--label", label, &name])
+                .unwrap();
+            self.networks.push(name.clone());
+            name
+        }
+
+        /// An empty image with two names. Never another name for an image that is there: the two
+        /// would be one item, and be removed together.
+        fn image(&mut self) -> [String; 2] {
+            let names =
+                ["one", "two"].map(|tag| format!("colima-gui-test-{}:{tag}", std::process::id()));
+            let mut import = Command::new(&self.docker)
+                .args(["--context", "colima", "import"])
+                .args(["--change", "LABEL colima-gui.test=1", "-", &names[0]])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            // The end of an archive with nothing in it.
+            let empty = [0; 1024];
+            std::io::Write::write_all(&mut import.stdin.take().unwrap(), &empty).unwrap();
+            assert!(import.wait().unwrap().success());
+            self.images.push(names[0].clone());
+            self.docker(&["tag", &names[0], &names[1]]).unwrap();
+            self.images.push(names[1].clone());
+            names
+        }
+
         fn volume_exists(&self, name: &str) -> bool {
             self.docker(&["volume", "inspect", name]).is_ok()
         }
@@ -82,6 +127,12 @@ mod live_write {
             }
             for name in &self.volumes {
                 drop(self.docker(&["volume", "rm", name]));
+            }
+            for name in &self.images {
+                drop(self.docker(&["image", "rm", name]));
+            }
+            for name in &self.networks {
+                drop(self.docker(&["network", "rm", name]));
             }
         }
     }
@@ -163,6 +214,64 @@ mod live_write {
             .result
             .unwrap_err();
         assert_eq!(gone.code, ErrorCode::NoSuchContainer);
+    }
+
+    /// Plans the removal of exactly one thing, and does it.
+    async fn remove_one(
+        engine: &Engine,
+        client: &Client,
+        kind: ResourceKind,
+        name: &str,
+    ) -> Vec<String> {
+        assert!(name.starts_with("colima-gui-test-"));
+        let all = engine.resources(client, kind).await.unwrap();
+        let found = find_resource(&all, name).unwrap();
+        let ids = [found.id.clone()];
+        let tags = found.tags.clone();
+        let own = |tag: &String| tag.starts_with("colima-gui-test-");
+        assert!(tags.iter().all(own), "nobody else's name: {tags:?}");
+        let plan = engine.plan_resource_removal(client, kind, &ids).await;
+        let plan = plan.unwrap();
+        assert_eq!(plan.items.len(), 1);
+        let typed = plan.type_name.as_deref();
+        let done = engine.remove_resources(client, kind, &ids, &plan.token, typed);
+        let Confirmed::Done(done) = done.await.unwrap() else {
+            panic!("the plan did not change");
+        };
+        assert_eq!(done[0].result, Ok(()));
+        let left = engine.resources(client, kind).await.unwrap();
+        assert!(find_resource(&left, name).is_err(), "{name} is gone");
+        tags
+    }
+
+    #[tokio::test]
+    #[ignore = "makes a volume, an image and a network in Colima"]
+    async fn removes_an_unused_volume_image_and_network() {
+        let engine = Engine::discover().unwrap();
+        let (client, mut made) = start().await;
+        let (volume, network) = (made.volume("unused"), made.network("unused"));
+        let image = made.image();
+        remove_one(&engine, &client, ResourceKind::Volume, &volume).await;
+        remove_one(&engine, &client, ResourceKind::Network, &network).await;
+        let tags = remove_one(&engine, &client, ResourceKind::Image, &image[1]).await;
+        assert_eq!(tags.len(), 2, "both names went: {tags:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "makes a volume and a container in Colima"]
+    async fn a_volume_that_comes_into_use_stays() {
+        let engine = Engine::discover().unwrap();
+        let (client, mut made) = start().await;
+        let volume = made.volume("late");
+        let (kind, ids) = (ResourceKind::Volume, [volume.clone()]);
+        let plan = engine.plan_resource_removal(&client, kind, &ids).await;
+        let plan = plan.unwrap();
+        // The dialog is open, and something starts to use it.
+        made.container("late", &["-v", &format!("{volume}:/x")], FOREVER);
+        let typed = plan.type_name.as_deref();
+        let done = engine.remove_resources(&client, kind, &ids, &plan.token, typed);
+        assert_eq!(done.await.unwrap_err().code, ErrorCode::InUse);
+        assert!(made.volume_exists(&volume));
     }
 
     #[tokio::test]

@@ -26,6 +26,39 @@ pub fn container(id: &str, state: &str) -> Value {
     })
 }
 
+fn labels(project: Option<&str>) -> Value {
+    project.map_or_else(
+        || json!({}),
+        |project| json!({ "com.docker.compose.project": project }),
+    )
+}
+
+/// A volume of 5000 bytes.
+#[must_use]
+pub fn volume(name: &str, project: Option<&str>) -> Value {
+    json!({
+        "Name": name, "Driver": "local", "Mountpoint": "/v", "Scope": "local", "Options": {},
+        "Labels": labels(project), "CreatedAt": "2026-01-01T10:00:00Z",
+        "UsageData": { "Size": 5000, "RefCount": 0 },
+    })
+}
+
+#[must_use]
+pub fn image(id: &str, tags: &[&str], project: Option<&str>) -> Value {
+    json!({
+        "Id": id, "ParentId": "", "RepoTags": tags, "RepoDigests": [], "Created": 1_767_000_000,
+        "Size": 7000, "SharedSize": -1, "Labels": labels(project), "Containers": -1,
+    })
+}
+
+#[must_use]
+pub fn network(id: &str, name: &str, project: Option<&str>) -> Value {
+    json!({
+        "Id": id, "Name": name, "Created": "2026-01-01T10:00:00Z", "Scope": "local",
+        "Driver": "bridge", "Labels": labels(project),
+    })
+}
+
 #[derive(Debug)]
 struct Shared {
     containers: Mutex<Vec<Value>>,
@@ -39,6 +72,11 @@ struct Shared {
     runs: Mutex<HashMap<String, Value>>,
     stats_streams: AtomicUsize,
     unnamed: Mutex<Vec<String>>,
+    /// By their part of the API: `volumes`, `images` and `networks`.
+    resources: Mutex<HashMap<&'static str, Vec<Value>>>,
+    counts: AtomicUsize,
+    /// Containers that appear once this was removed.
+    after: Mutex<HashMap<String, Vec<Value>>>,
     failures: Mutex<HashMap<String, (u16, String)>>,
     changes: Mutex<Vec<String>>,
 }
@@ -70,6 +108,9 @@ impl FakeDocker {
             runs: Mutex::default(),
             stats_streams: AtomicUsize::new(0),
             unnamed: Mutex::default(),
+            resources: Mutex::default(),
+            counts: AtomicUsize::new(0),
+            after: Mutex::default(),
             failures: Mutex::default(),
             changes: Mutex::default(),
         });
@@ -159,6 +200,33 @@ impl FakeDocker {
     /// Volumes that Docker made because nobody named one.
     pub fn set_unnamed_volumes(&self, names: &[&str]) {
         *self.shared.unnamed.lock().unwrap() = names.iter().map(|n| (*n).to_owned()).collect();
+    }
+
+    /// Entries of one of Docker's lists, made with [`volume`], [`image`] or [`network`].
+    pub fn set_resources(&self, kind: &'static str, entries: &[Value]) {
+        let mut resources = self.shared.resources.lock().unwrap();
+        resources.insert(kind, entries.to_vec());
+    }
+
+    /// Sends an event about something other than a container.
+    pub fn resource_event(&self, kind: &str, action: &str) {
+        let event = json!({
+            "Type": kind, "Action": action, "scope": "local",
+            "Actor": { "ID": "x", "Attributes": {} }, "time": 1, "timeNano": 1,
+        });
+        drop(self.shared.events.send(event.to_string()));
+    }
+
+    /// These become the containers right after this volume, image or network was removed.
+    pub fn set_after_removal(&self, id: &str, containers: &[Value]) {
+        let mut after = self.shared.after.lock().unwrap();
+        after.insert(id.to_owned(), containers.to_vec());
+    }
+
+    /// How often it counted the sizes of volumes.
+    #[must_use]
+    pub fn counts(&self) -> usize {
+        self.shared.counts.load(SeqCst)
     }
 
     /// Every action on this container fails with this status and message.
@@ -278,6 +346,24 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
             target.split_once('?').map_or("", |(_, q)| q),
         ),
         ["volumes"] => (200, volumes(&shared)),
+        ["images", "json"] => (200, entries(&shared, "images").to_string()),
+        ["networks"] => (200, entries(&shared, "networks").to_string()),
+        // Without the filter, Docker would count images and the build cache too.
+        ["system", "df"] if target.contains("type=volume") => {
+            shared.counts.fetch_add(1, SeqCst);
+            let items = entries(&shared, "volumes");
+            (
+                200,
+                json!({ "VolumeUsage": { "Items": items } }).to_string(),
+            )
+        }
+        [kind @ ("volumes" | "images" | "networks"), ..] if method == "DELETE" => {
+            let id = path[kind.len() + 1..]
+                .replace("%3A", ":")
+                .replace("%2F", "/");
+            let query = target.split_once('?').map_or("", |(_, query)| query);
+            remove(&shared, kind, &id, query)
+        }
         ["containers", _, "logs"] => {
             let follow = target.contains("follow=true");
             return send_logs(stream, &shared, follow).await;
@@ -318,6 +404,41 @@ fn change(shared: &Shared, method: &str, id: &str, action: &str, query: &str) ->
     (204, String::new())
 }
 
+fn entries(shared: &Shared, kind: &str) -> Value {
+    let resources = shared.resources.lock().unwrap();
+    Value::Array(resources.get(kind).cloned().unwrap_or_default())
+}
+
+fn remove(shared: &Shared, kind: &str, id: &str, query: &str) -> (u16, String) {
+    let done = format!("DELETE {kind}/{id} {query}");
+    shared.changes.lock().unwrap().push(done.trim().to_owned());
+    if let Some((status, message)) = shared.failures.lock().unwrap().get(id) {
+        return (*status, json!({ "message": message }).to_string());
+    }
+    let mut resources = shared.resources.lock().unwrap();
+    let entries = resources.values_mut().flatten();
+    for entry in entries {
+        if let Some(tags) = entry["RepoTags"].as_array_mut() {
+            tags.retain(|tag| tag != id);
+        }
+    }
+    let is_it = |entry: &Value| {
+        let untagged = entry["RepoTags"].as_array().is_some_and(Vec::is_empty);
+        entry["Name"] == id || entry["Id"] == id || untagged && kind == "images"
+    };
+    for (_, list) in resources.iter_mut().filter(|(other, _)| **other == kind) {
+        list.retain(|entry| !is_it(entry));
+    }
+    if let Some(containers) = shared.after.lock().unwrap().remove(id) {
+        *shared.containers.lock().unwrap() = containers;
+    }
+    if kind == "images" {
+        (200, "[]".to_owned())
+    } else {
+        (204, String::new())
+    }
+}
+
 fn volumes(shared: &Shared) -> String {
     let unnamed = shared.unnamed.lock().unwrap();
     let volume = |name: &String| {
@@ -326,7 +447,11 @@ fn volumes(shared: &Shared) -> String {
             "Labels": { "com.docker.volume.anonymous": "" },
         })
     };
-    json!({ "Volumes": unnamed.iter().map(volume).collect::<Vec<_>>(), "Warnings": [] }).to_string()
+    let mut all: Vec<_> = unnamed.iter().map(volume).collect();
+    if let Value::Array(named) = entries(shared, "volumes") {
+        all.extend(named);
+    }
+    json!({ "Volumes": all, "Warnings": [] }).to_string()
 }
 
 fn inspect(shared: &Shared, id: &str) -> (u16, String) {

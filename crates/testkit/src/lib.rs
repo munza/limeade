@@ -10,6 +10,6 @@ mod docker;
 mod tools;
 
 pub use colima::FakeColima;
-pub use docker::{FakeDocker, SECRET, container};
+pub use docker::{FakeDocker, SECRET, container, image, network, volume};
 pub use serde_json::{Value, json};
 pub use tools::FakeTools;

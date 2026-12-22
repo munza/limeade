@@ -209,7 +209,10 @@ async fn delete_data_too(
         String::new()
     };
     if name != profile {
-        return Ok(Box::new(Failed(plan, Failure::name_needed(profile))));
+        return Ok(Box::new(Failed(
+            plan,
+            Failure::name_needed(profile, "profile delete --delete-data"),
+        )));
     }
     apply(engine, profile, typed(name), &token).await
 }

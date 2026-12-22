@@ -18,6 +18,8 @@ pub struct Config {
     /// Full path of the `docker` program.
     pub docker: Option<PathBuf>,
     pub colima_home: Option<PathBuf>,
+    /// Patterns for the names of volumes that can be made again.
+    pub rebuildable: Vec<String>,
     pub group: Vec<Group>,
 }
 

@@ -156,6 +156,7 @@ fn empty(profile: &str, state: ProfileState) -> Snapshot {
         state,
         taken_at: None,
         containers: Arc::new([]),
+        resource_changes: 0,
     }
 }
 
@@ -171,6 +172,7 @@ pub(crate) async fn read_once(host: &Host, profile: &str) -> Result<Snapshot, En
         state: ProfileState::Connected,
         taken_at: Some(now),
         containers: containers.into(),
+        resource_changes: 0,
     })
 }
 
@@ -340,7 +342,14 @@ impl Session<'_> {
                                 self.cache.forget(id);
                                 true
                             }
-                            Some(Change::Other) => true,
+                            Some(Change::Other) => {
+                                self.resources_changed();
+                                true
+                            }
+                            Some(Change::Resources) => {
+                                self.resources_changed();
+                                false
+                            }
                             None => false,
                         },
                         // An event we cannot read may still be a change.
@@ -375,6 +384,11 @@ impl Session<'_> {
                 }
             }
         }
+    }
+
+    fn resources_changed(&self) {
+        let sender = &self.watcher.sender;
+        sender.send_modify(|snapshot| snapshot.resource_changes += 1);
     }
 
     async fn refresh(&mut self) -> Result<(), EngineError> {

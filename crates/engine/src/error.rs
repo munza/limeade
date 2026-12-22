@@ -17,6 +17,11 @@ pub enum ErrorCode {
     DockerFailed,
     NoSuchContainer,
     NoSuchProject,
+    NoSuchResource,
+    /// Several IDs of images, volumes or networks match.
+    AmbiguousResource,
+    /// A container needs it, or it changed since it was shown.
+    InUse,
     /// Several containers match.
     AmbiguousContainer,
     /// A wait that can never end well, such as for health without a health check.

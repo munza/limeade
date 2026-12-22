@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     pin::pin,
     time::Duration,
@@ -11,11 +11,13 @@ use bollard::{
     models::{
         ContainerInspectResponse, ContainerStatsResponse, ContainerSummary,
         ContainerSummaryHealthStatusEnum, ContainerSummaryStateEnum, EventMessage,
-        EventMessageTypeEnum, MountPoint, PortSummary, PortSummaryTypeEnum,
+        EventMessageTypeEnum, ImageSummary, MountPoint, Network, PortSummary, PortSummaryTypeEnum,
+        Volume,
     },
     query_parameters::{
-        DataUsageOptionsBuilder, ListContainersOptionsBuilder, ListVolumesOptions,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StatsOptionsBuilder,
+        DataUsageOptionsBuilder, ListContainersOptionsBuilder, ListImagesOptions,
+        ListVolumesOptions, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveImageOptionsBuilder, RemoveVolumeOptionsBuilder, StatsOptionsBuilder,
         WaitContainerOptionsBuilder,
     },
 };
@@ -26,7 +28,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use crate::{
     Compose, Container, ContainerDetails, ContainerState, EngineError, ErrorCode, Health,
     LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, Secret, Target, Variable, Volumes,
-    logs::LineBuffer,
+    logs::LineBuffer, resources::Raw,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -234,6 +236,111 @@ impl Connection {
         own + STOP_MARGIN
     }
 
+    pub(crate) async fn list_volumes(&self) -> Result<Vec<Raw>, EngineError> {
+        let list = self.docker.list_volumes(None::<ListVolumesOptions>);
+        let answer = listed("The volumes could not be read", list).await?;
+        let raw = |volume: Volume| Raw {
+            unnamed: is_unnamed(&volume.name, &volume.labels),
+            project: project(&volume.labels),
+            created_at: volume.created_at,
+            id: volume.name,
+            ..Raw::default()
+        };
+        Ok(answer
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .map(raw)
+            .collect())
+    }
+
+    pub(crate) async fn list_images(&self) -> Result<Vec<Raw>, EngineError> {
+        let list = self.docker.list_images(None::<ListImagesOptions>);
+        let answer = listed("The images could not be read", list).await?;
+        let raw = |image: ImageSummary| Raw {
+            project: project(&image.labels),
+            size: u64::try_from(image.size).ok(),
+            created_at: OffsetDateTime::from_unix_timestamp(image.created).ok(),
+            // Older versions of Docker write a missing name like this.
+            tags: image
+                .repo_tags
+                .into_iter()
+                .filter(|tag| tag != "<none>:<none>")
+                .collect(),
+            id: image.id,
+            ..Raw::default()
+        };
+        Ok(answer.into_iter().map(raw).collect())
+    }
+
+    pub(crate) async fn list_networks(&self) -> Result<Vec<Raw>, EngineError> {
+        let list = self.docker.list_networks(None);
+        let answer = listed("The networks could not be read", list).await?;
+        let raw = |network: Network| Raw {
+            id: network.id.unwrap_or_default(),
+            tags: network.name.into_iter().collect(),
+            project: project(&network.labels.unwrap_or_default()),
+            created_at: network.created,
+            ..Raw::default()
+        };
+        Ok(answer.into_iter().map(raw).collect())
+    }
+
+    /// Never with `force`. Docker refuses one that is in use.
+    pub(crate) async fn remove_volume(&self, id: &str, name: &str) -> Result<(), EngineError> {
+        let options = RemoveVolumeOptionsBuilder::new().force(false).build();
+        act(ACTION_TIMEOUT, self.docker.remove_volume(id, Some(options)))
+            .await
+            .map_err(|problem| problem.into_error(name, "was not removed"))
+    }
+
+    /// Never with `force`, and never with its parents, which nobody agreed to.
+    pub(crate) async fn remove_image(&self, id: &str, name: &str) -> Result<(), EngineError> {
+        let options = RemoveImageOptionsBuilder::new()
+            .force(false)
+            .noprune(true)
+            .build();
+        let remove = self.docker.remove_image(id, Some(options), None);
+        act(ACTION_TIMEOUT, remove)
+            .await
+            .map(drop)
+            .map_err(|problem| problem.into_error(name, "was not removed"))
+    }
+
+    pub(crate) async fn remove_network(&self, id: &str, name: &str) -> Result<(), EngineError> {
+        act(ACTION_TIMEOUT, self.docker.remove_network(id))
+            .await
+            .map_err(|problem| problem.into_error(name, "was not removed"))
+    }
+
+    /// By name. Docker walks through every file, so this can take long.
+    pub(crate) async fn volume_sizes(&self) -> Result<BTreeMap<String, u64>, EngineError> {
+        let options = DataUsageOptionsBuilder::new().verbose(true).build();
+        // The library cannot encode its own `type` option. Without it, Docker counts everything.
+        let docker = self.docker.clone().with_request_modifier(|mut request| {
+            if let Ok(uri) = format!("{}&type=volume", request.uri()).parse() {
+                *request.uri_mut() = uri;
+            }
+            request
+        });
+        let usage = tokio::time::timeout(ACTION_TIMEOUT, docker.df(Some(options)))
+            .await
+            .map_err(|_elapsed| no_answer(ACTION_TIMEOUT))?
+            .map_err(|error| failed("The sizes could not be read", &error))?;
+        let items = usage.volume_usage.and_then(|volumes| volumes.items);
+        let size = |item: serde_json::Value| {
+            let volume: Volume = serde_json::from_value(item).ok()?;
+            // Docker writes -1 for one that it cannot count.
+            let size = u64::try_from(volume.usage_data?.size).ok()?;
+            Some((volume.name, size))
+        };
+        Ok(items
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(size)
+            .collect())
+    }
+
     /// The volumes that Docker made because nobody named one.
     pub(crate) async fn unnamed_volumes(&self) -> Result<HashSet<String>, EngineError> {
         let list = self.docker.list_volumes(None::<ListVolumesOptions>);
@@ -252,27 +359,10 @@ impl Connection {
 
     /// How many volumes there are, and their size.
     pub(crate) async fn volumes(&self) -> Result<Volumes, EngineError> {
-        let options = DataUsageOptionsBuilder::new()
-            ._type(vec!["volume".to_owned()])
-            .build();
-        let (list, usage) = tokio::join!(
-            tokio::time::timeout(
-                LIST_TIMEOUT,
-                self.docker.list_volumes(None::<ListVolumesOptions>)
-            ),
-            // Docker walks through every file, so this can take long.
-            tokio::time::timeout(ACTION_TIMEOUT, self.docker.df(Some(options))),
-        );
-        let list = list
-            .map_err(|_elapsed| no_answer(LIST_TIMEOUT))?
-            .map_err(|error| failed("The volumes could not be read", &error))?;
-        let size = match usage {
-            Ok(Ok(usage)) => usage.volume_usage.and_then(|volumes| volumes.total_size),
-            _ => None,
-        };
+        let (list, sizes) = tokio::join!(self.list_volumes(), self.volume_sizes());
         Ok(Volumes {
-            count: list.volumes.map_or(0, |volumes| volumes.len()),
-            size: size.and_then(|size| u64::try_from(size).ok()),
+            count: list?.len(),
+            size: sizes.ok().map(|sizes| sizes.values().sum()),
         })
     }
 
@@ -443,6 +533,21 @@ impl Connection {
     }
 }
 
+async fn listed<T>(
+    what: &str,
+    list: impl Future<Output = Result<T, bollard::errors::Error>>,
+) -> Result<T, EngineError> {
+    tokio::time::timeout(LIST_TIMEOUT, list)
+        .await
+        .map_err(|_elapsed| no_answer(LIST_TIMEOUT))?
+        .map_err(|error| failed(what, &error))
+}
+
+fn project(labels: &HashMap<String, String>) -> Option<String> {
+    let project = labels.get("com.docker.compose.project");
+    project.filter(|name| !name.is_empty()).cloned()
+}
+
 /// One run of a container.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Run {
@@ -476,6 +581,8 @@ pub(crate) enum Change<'a> {
     },
     /// A network was connected, for example.
     Other,
+    /// Only a list of volumes or images is out of date.
+    Resources,
 }
 
 pub(crate) fn change(event: &EventMessage) -> Option<Change<'_>> {
@@ -493,6 +600,13 @@ pub(crate) fn change(event: &EventMessage) -> Option<Change<'_>> {
             Some(id.map_or(Change::Other, |id| Change::Container { id, action }))
         }
         EventMessageTypeEnum::NETWORK => Some(Change::Other),
+        // A mount or a push changes no list.
+        EventMessageTypeEnum::VOLUME => {
+            matches!(action, "create" | "destroy").then_some(Change::Resources)
+        }
+        EventMessageTypeEnum::IMAGE => {
+            (!matches!(action, "push" | "save")).then_some(Change::Resources)
+        }
         _ => None,
     }
 }
@@ -562,6 +676,18 @@ fn known_cause(message: &str) -> (String, Option<&'static str>) {
             None => "A port it needs is already in use".into(),
         };
         return (cause, Some("Stop what uses the port, then start it again"));
+    }
+    if has("volume is in use") {
+        return (
+            "A container uses it".into(),
+            Some("Remove the container first"),
+        );
+    }
+    if has("has active endpoints") {
+        return (
+            "A running container uses it".into(),
+            Some("Stop the container first"),
+        );
     }
     if has("No such image") {
         let fix = "Build or pull the image, then create the container again";

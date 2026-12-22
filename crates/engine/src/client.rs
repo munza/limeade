@@ -77,6 +77,11 @@ impl Client {
         }
     }
 
+    #[must_use]
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
     /// Sorted by name.
     pub async fn containers(&self) -> Result<Vec<Container>, EngineError> {
         watch::list_once(&self.connection)

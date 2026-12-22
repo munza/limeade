@@ -726,8 +726,8 @@ impl Text for Outcomes {
 pub(crate) struct Plan {
     items: Vec<PlanItem>,
     warnings: Vec<String>,
-    /// For `--confirm`.
-    confirm: String,
+    /// For `--confirm`. Data has none: a person has to type its name.
+    confirm: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -745,7 +745,7 @@ impl From<engine::Plan> for Plan {
         Self {
             items: items.collect(),
             warnings: plan.warnings,
-            confirm: plan.token,
+            confirm: plan.type_name.is_none().then_some(plan.token),
         }
     }
 }
@@ -762,8 +762,8 @@ impl Text for Plan {
                 style.paint(Color::Warn, "Warning:")
             ));
         }
-        if !style.terminal {
-            text.push_str(&format!("Token: {}\n", self.confirm));
+        if let Some(token) = self.confirm.as_ref().filter(|_| !style.terminal) {
+            text.push_str(&format!("Token: {token}\n"));
         }
         text
     }
@@ -946,5 +946,117 @@ impl Text for Tools {
             text.push_str(&how);
         }
         text
+    }
+}
+
+/// In steps of 1024, as the profile's sizes are.
+fn bytes(bytes: u64) -> String {
+    const MB: u64 = 1 << 20;
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..MB => format!("{} KB", bytes >> 10),
+        _ if bytes >> 30 == 0 => format!("{} MB", bytes >> 20),
+        _ => format!("{}.{} GB", bytes >> 30, ((bytes % (1 << 30)) * 10) >> 30),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Resources {
+    #[serde(skip)]
+    kind: engine::ResourceKind,
+    items: Vec<ResourceLine>,
+}
+
+#[derive(Debug, Serialize)]
+struct ResourceLine {
+    id: String,
+    name: String,
+    /// All names of an image.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+    /// `null` when it belongs to none, or to several.
+    project: Option<String>,
+    shared: bool,
+    /// `in_use`, `unused`, `rebuildable`, `likely_data` or `unknown`.
+    status: &'static str,
+    /// Whether it can be removed without typing its name.
+    removable: bool,
+    likely_data: bool,
+    /// The names of containers, also of stopped ones.
+    used_by: Vec<String>,
+    /// `null` when it is not known. Networks have none.
+    size_bytes: Option<u64>,
+    created_at: Option<String>,
+}
+
+impl Resources {
+    pub(crate) fn new(kind: engine::ResourceKind, all: Vec<engine::Resource>) -> Self {
+        let line = |one: engine::Resource| ResourceLine {
+            shared: one.owner == engine::Owner::Shared,
+            project: match one.owner {
+                engine::Owner::Project(name) => Some(name),
+                engine::Owner::Shared | engine::Owner::Nobody => None,
+            },
+            status: crate::resources::status_word(one.status),
+            removable: one.status.in_bulk(),
+            likely_data: one.likely_data,
+            used_by: one.used_by.into_iter().map(|user| user.name).collect(),
+            size_bytes: one.size,
+            created_at: one.created_at.and_then(rfc3339),
+            id: one.id,
+            name: one.name,
+            tags: one.tags,
+        };
+        Self {
+            kind,
+            items: all.into_iter().map(line).collect(),
+        }
+    }
+}
+
+impl Text for Resources {
+    fn text(&self, style: &Style) -> String {
+        if self.items.is_empty() {
+            return format!("No {}s\n", self.kind.word());
+        }
+        let has_size = self.items.iter().any(|item| item.size_bytes.is_some());
+        let mut head = vec!["STATUS", "PROJECT", "USED BY"];
+        if has_size {
+            head.push("SIZE");
+        }
+        head.push("NAME");
+        let rows: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| {
+                let color = match item.status {
+                    "in_use" => Color::Good,
+                    "likely_data" | "unknown" => Color::Warn,
+                    _ => Color::None,
+                };
+                let project = match &item.project {
+                    Some(project) => project.clone(),
+                    None if item.shared => "(shared)".into(),
+                    None => "-".into(),
+                };
+                let used = match &item.used_by[..] {
+                    [] => "-".into(),
+                    [one] => one.clone(),
+                    several => format!("{} containers", several.len()),
+                };
+                let mut row = vec![
+                    (color, item.status.replace('_', " ")),
+                    (Color::None, project),
+                    (Color::None, used),
+                ];
+                if has_size {
+                    let size = item.size_bytes.map_or_else(|| "-".into(), bytes);
+                    row.push((Color::None, size));
+                }
+                row.push((Color::None, item.name.clone()));
+                row
+            })
+            .collect();
+        table(style, &head, &rows)
     }
 }

@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, io, process::ExitCode, time::Duration};
 
 use engine::{
     Action, Client, Confirmed, Container, ContainerState, Engine, EngineError, Goal, LogRequest,
-    LogUpdate, Outcome, Target, find_container,
+    LogUpdate, Outcome, ResourceKind, Target, find_container,
 };
 use futures_util::StreamExt;
 
@@ -10,7 +10,7 @@ use crate::{
     args::{Args, Command, WaitFor, Which},
     failure::Failure,
     output::{Output, Text},
-    profile, tools, view,
+    profile, resources, tools, view,
 };
 
 /// Two readings a second apart are enough. More only against a hang.
@@ -92,7 +92,7 @@ fn pick<'a>(
     Ok(inside.filter(|container| applies(container)).collect())
 }
 
-fn outcomes(done: &'static str, outcomes: Vec<Outcome>) -> Box<dyn Printable> {
+pub(crate) fn outcomes(done: &'static str, outcomes: Vec<Outcome>) -> Box<dyn Printable> {
     let outcomes = view::Outcomes::new(done, outcomes);
     match outcomes.failure() {
         Some(failure) => Box::new(Failed(outcomes, failure)),
@@ -337,6 +337,16 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
             remove(&engine, profile, which, confirm.as_deref(), output).await?
         }
         Command::Tools { command } => tools::run(&engine, command.as_ref(), output).await?,
+        Command::Volumes { args: of, sizes } => {
+            let kind = ResourceKind::Volume;
+            resources::run(&engine, profile, kind, of, *sizes, output).await?
+        }
+        Command::Images(of) => {
+            resources::run(&engine, profile, ResourceKind::Image, of, false, output).await?
+        }
+        Command::Networks(of) => {
+            resources::run(&engine, profile, ResourceKind::Network, of, false, output).await?
+        }
         Command::Profile(command) => profile::run(&engine, profile, command, output).await?,
         Command::Wait {
             container,

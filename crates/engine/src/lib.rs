@@ -21,6 +21,7 @@ mod output;
 mod plugins;
 mod profile;
 mod query;
+mod resources;
 mod run;
 mod sizes;
 mod stats;
@@ -31,6 +32,7 @@ mod wait;
 mod watch;
 
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::{Arc, PoisonError, RwLock},
     time::Duration,
@@ -56,6 +58,7 @@ pub use profile::{
     ProfilePlan, Progress, Step, Volumes,
 };
 pub use query::{ContainerStatus, find_container};
+pub use resources::{Owner, Resource, ResourceKind, ResourceStatus, find_resource};
 pub use sizes::Sizes;
 pub use stats::{Reading, Stats};
 pub use tools::{InstallProgress, InstallStep, Tool, ToolState, Tools};
@@ -64,12 +67,14 @@ pub use watch::Watch;
 
 use colima::Colima;
 use group::Grouping;
+use resources::Rules;
 
 #[derive(Debug, Clone)]
 /// Its clones share one view of where the tools are.
 pub struct Engine {
     found: Arc<RwLock<Found>>,
     grouping: Arc<Grouping>,
+    rules: Rules,
 }
 
 #[derive(Debug)]
@@ -88,16 +93,20 @@ impl Engine {
     }
 
     /// Missing tools are not an error here: they show up as [`ProfileState::ToolMissing`].
-    /// Only a `[[group]]` with a wrong pattern fails.
+    /// Only a wrong pattern in the config fails.
     pub fn new(config: &Config, env: &HostEnv) -> Result<Self, EngineError> {
-        let grouping = Grouping::new(&config.group).map_err(|error| {
+        let wrong = |key: &str, cause: String| {
             EngineError::new(
                 ErrorCode::ConfigInvalid,
-                "A project_pattern in the config is wrong",
+                format!("A pattern of {key} in the config is wrong"),
             )
-            .cause(error.to_string())
+            .cause(cause)
             .fix(format!("Correct {}", Config::path(env).display()))
-        })?;
+        };
+        let grouping = Grouping::new(&config.group)
+            .map_err(|error| wrong("project_pattern", error.to_string()))?;
+        let rules = Rules::new(&config.rebuildable)
+            .map_err(|error| wrong("rebuildable", error.to_string()))?;
         Ok(Self {
             found: Arc::new(RwLock::new(Found {
                 config: config.clone(),
@@ -105,6 +114,7 @@ impl Engine {
                 host: Arc::new(Host::find(config, env)),
             })),
             grouping: Arc::new(grouping),
+            rules,
         })
     }
 
@@ -258,6 +268,49 @@ impl Engine {
     /// Connects for a few reads. A profile that is not running is an error here.
     pub async fn connect(&self, profile: &str) -> Result<Client, EngineError> {
         Client::open(&self.host(), profile).await
+    }
+
+    /// All volumes, images or networks, sorted by name.
+    pub async fn resources(
+        &self,
+        client: &Client,
+        kind: ResourceKind,
+    ) -> Result<Vec<Resource>, EngineError> {
+        self.rules.list(client, kind).await
+    }
+
+    /// The size of each volume, by its full name. Docker reads every file for it, so this can
+    /// take many seconds. It is kept for 5 minutes, also for [`Engine::resources`].
+    pub async fn volume_sizes(
+        &self,
+        client: &Client,
+    ) -> Result<BTreeMap<String, u64>, EngineError> {
+        self.rules.volume_sizes(client).await
+    }
+
+    /// What removing these would do. Fails for what is in use, and for data next to other items.
+    pub async fn plan_resource_removal(
+        &self,
+        client: &Client,
+        kind: ResourceKind,
+        ids: &[String],
+    ) -> Result<Plan, EngineError> {
+        self.rules.plan(client, kind, ids).await
+    }
+
+    /// Removes what a plan showed, if it is still true. Reads each once more right before it goes,
+    /// and never uses force. `typed_name` is what a person typed for [`Plan::type_name`].
+    pub async fn remove_resources(
+        &self,
+        client: &Client,
+        kind: ResourceKind,
+        ids: &[String],
+        token: &str,
+        typed_name: Option<&str>,
+    ) -> Result<Confirmed, EngineError> {
+        self.rules
+            .remove(client, kind, ids, token, typed_name)
+            .await
     }
 
     /// Waits until a container reaches `goal`, and fails as soon as it no longer can.

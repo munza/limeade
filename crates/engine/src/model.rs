@@ -13,6 +13,8 @@ pub struct Snapshot {
     pub taken_at: Option<OffsetDateTime>,
     /// Sorted by name. In [`ProfileState::Lost`] this is the last list that was read.
     pub containers: Arc<[Container]>,
+    /// Goes up when a volume, an image or a network came or went.
+    pub resource_changes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

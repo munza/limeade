@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 
-use crate::{profile::ProfileCommand, tools::ToolsCommand};
+use crate::{profile::ProfileCommand, resources::ResourceArgs, tools::ToolsCommand};
 
 /// See, check and change what runs in Colima.
 ///
@@ -93,6 +93,18 @@ pub(crate) enum Command {
         #[arg(long, value_name = "TOKEN")]
         confirm: Option<String>,
     },
+    /// List volumes, with what uses them and whether they can go
+    Volumes {
+        #[command(flatten)]
+        args: ResourceArgs,
+        /// Read their sizes too. This can take many seconds
+        #[arg(long)]
+        sizes: bool,
+    },
+    /// List images, with what uses them
+    Images(ResourceArgs),
+    /// List networks, with what uses them
+    Networks(ResourceArgs),
     /// Start, stop, create or delete a whole profile
     #[command(subcommand)]
     Profile(ProfileCommand),
