@@ -7,7 +7,7 @@ use std::{
 use serde::Deserialize;
 use tokio::process::Command;
 
-use crate::{EngineError, ErrorCode, Host, output};
+use crate::{EngineError, ErrorCode, Host, disk::Filled, output};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -89,6 +89,16 @@ impl<'a> Colima<'a> {
             .strip_prefix("unix://")
             .unwrap_or(&status.docker_socket);
         Ok(path.into())
+    }
+
+    /// How much of the disk with Docker's files is in use, asked inside the virtual machine.
+    pub(crate) async fn filled(&self, profile: &str) -> Result<Filled, EngineError> {
+        const WHAT: &str = "The profile's disk could not be read";
+        let df = ["df", "-B1", "/var/lib/docker"];
+        let args = [&["ssh", "--profile", profile, "--"][..], &df].concat();
+        let output = self.read(WHAT, &args).await?;
+        Filled::parse(&output)
+            .ok_or_else(|| EngineError::new(ErrorCode::ColimaFailed, WHAT).raw(output))
     }
 
     async fn read(&self, what: &str, args: &[&str]) -> Result<String, EngineError> {

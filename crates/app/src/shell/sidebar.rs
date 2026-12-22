@@ -251,6 +251,9 @@ impl Shell {
         let here = open.section == section && !open.colima;
         let filter = if here && self.nav.active_tab().is_none() {
             Filter::All
+        } else if open.filter == Filter::Removable {
+            // Asked for in one section only.
+            Filter::All
         } else {
             open.filter.clone()
         };

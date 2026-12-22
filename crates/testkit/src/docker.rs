@@ -348,7 +348,6 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
         ["volumes"] => (200, volumes(&shared)),
         ["images", "json"] => (200, entries(&shared, "images").to_string()),
         ["networks"] => (200, entries(&shared, "networks").to_string()),
-        // Without the filter, Docker would count images and the build cache too.
         ["system", "df"] if target.contains("type=volume") => {
             shared.counts.fetch_add(1, SeqCst);
             let items = entries(&shared, "volumes");
@@ -356,6 +355,11 @@ async fn answer(mut stream: UnixStream, shared: Arc<Shared>) {
                 200,
                 json!({ "VolumeUsage": { "Items": items } }).to_string(),
             )
+        }
+        // A layer of 1000 bytes is in every image.
+        ["system", "df"] => {
+            shared.counts.fetch_add(1, SeqCst);
+            (200, usage(&shared).to_string())
         }
         [kind @ ("volumes" | "images" | "networks"), ..] if method == "DELETE" => {
             let id = path[kind.len() + 1..]
@@ -402,6 +406,28 @@ fn change(shared: &Shared, method: &str, id: &str, action: &str, query: &str) ->
         }
     }
     (204, String::new())
+}
+
+/// Each container wrote 100 bytes, and the build cache has 300 of its own.
+fn usage(shared: &Shared) -> Value {
+    let mut images = entries(shared, "images");
+    let all = images.as_array_mut().unwrap();
+    for image in all.iter_mut() {
+        image["SharedSize"] = json!(1000);
+    }
+    let layers = all.len() * 6000 + 1000;
+    let mut containers = shared.containers.lock().unwrap().clone();
+    for container in &mut containers {
+        container["SizeRw"] = json!(100);
+    }
+    json!({
+        "ImageUsage": { "TotalSize": layers, "Items": images },
+        "VolumeUsage": { "Items": entries(shared, "volumes") },
+        "ContainerUsage": { "Items": containers },
+        "BuildCacheUsage": { "Items": [
+            { "ID": "a", "Shared": true, "Size": 900 }, { "ID": "b", "Shared": false, "Size": 300 },
+        ] },
+    })
 }
 
 fn entries(shared: &Shared, kind: &str) -> Value {

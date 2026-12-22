@@ -32,6 +32,8 @@ pub(super) enum Run {
     TickAll(ResourceKind, Owner, bool),
     Discard(ResourceKind, Vec<String>),
     Users(ResourceKind, String),
+    Review(ResourceKind),
+    AllResources(ResourceKind),
     Retry,
     StartProfile,
     AskProfile(Wanted),
@@ -39,6 +41,7 @@ pub(super) enum Run {
     Switch(String),
     Tools,
     Colima,
+    Disk,
     CloseNotice,
     Window(fn() -> Box<dyn Action>),
 }
@@ -101,7 +104,7 @@ impl Shell {
             (_, Some(Spot::Header(name)), _) => name.clone(),
             (.., Filter::Project(name)) => Some(name.clone()),
             (.., Filter::NoProject) => None,
-            (.., Filter::All | Filter::Shared) => return None,
+            (.., Filter::All | Filter::Shared | Filter::Removable) => return None,
         };
         self.projects.iter().find(|project| project.name == name)
     }
@@ -221,6 +224,12 @@ impl Shell {
                 ));
             }
         }
+        let things = super::resources::section_name(Some(kind)).to_lowercase();
+        entries.push(if self.nav.open().filter == Filter::Removable {
+            entry(format!("Show all {things}"), Run::AllResources(kind))
+        } else {
+            entry(format!("Show only removable {things}"), Run::Review(kind))
+        });
         entries
     }
 
@@ -268,6 +277,9 @@ impl Shell {
         }
         if !self.nav.is_at_colima() {
             entries.push(entry(format!("Settings for {here}"), Run::Colima));
+        }
+        if self.is_connected() || self.is_stopped() {
+            entries.push(entry(format!("Disk use of {here}"), Run::Disk));
         }
         let others = self.profile_names().into_iter().filter(|name| name != here);
         entries.extend(others.map(|name| entry(format!("Switch to {name}"), Run::Switch(name))));
@@ -372,6 +384,9 @@ impl Shell {
             Run::Project(name) => self.go(Place::List(Filter::project(name.as_deref())), cx),
             Run::Tick(kind, id) => self.toggle_tick(kind, &id, cx),
             Run::TickAll(kind, owner, on) => self.tick_all(kind, &owner, on, cx),
+            Run::Review(kind) => self.review(kind, cx),
+            Run::AllResources(kind) => self.go(Place::Resources(kind, Filter::All), cx),
+            Run::Disk => self.show_disk(cx),
             Run::Discard(kind, ids) => self.ask_discard(kind, ids, window, cx),
             Run::Users(kind, id) => self.show_users(kind, &id, window, cx),
             Run::StartProfile => {

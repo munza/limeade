@@ -105,6 +105,8 @@ pub(crate) enum Command {
     Images(ResourceArgs),
     /// List networks, with what uses them
     Networks(ResourceArgs),
+    /// Show what fills the profile's disk. This can take many seconds
+    Disk,
     /// Start, stop, create or delete a whole profile
     #[command(subcommand)]
     Profile(ProfileCommand),

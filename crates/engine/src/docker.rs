@@ -28,7 +28,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use crate::{
     Compose, Container, ContainerDetails, ContainerState, EngineError, ErrorCode, Health,
     LogRequest, LogStream, Logs, Loop, Mount, MountKind, Port, Secret, Target, Variable, Volumes,
-    logs::LineBuffer, resources::Raw,
+    disk::{self, Usage},
+    logs::LineBuffer,
+    resources::Raw,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -328,17 +330,17 @@ impl Connection {
             .map_err(|_elapsed| no_answer(ACTION_TIMEOUT))?
             .map_err(|error| failed("The sizes could not be read", &error))?;
         let items = usage.volume_usage.and_then(|volumes| volumes.items);
-        let size = |item: serde_json::Value| {
-            let volume: Volume = serde_json::from_value(item).ok()?;
-            // Docker writes -1 for one that it cannot count.
-            let size = u64::try_from(volume.usage_data?.size).ok()?;
-            Some((volume.name, size))
-        };
-        Ok(items
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(size)
-            .collect())
+        Ok(disk::volume_sizes(items.unwrap_or_default()))
+    }
+
+    /// Everything that Docker counts. Takes even longer than the volumes alone.
+    pub(crate) async fn usage(&self) -> Result<Usage, EngineError> {
+        let options = DataUsageOptionsBuilder::new().verbose(true).build();
+        let usage = tokio::time::timeout(ACTION_TIMEOUT, self.docker.df(Some(options)))
+            .await
+            .map_err(|_elapsed| no_answer(ACTION_TIMEOUT))?
+            .map_err(|error| failed("The disk use could not be read", &error))?;
+        Usage::new(usage).ok_or_else(disk::too_old)
     }
 
     /// The volumes that Docker made because nobody named one.

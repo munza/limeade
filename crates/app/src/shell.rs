@@ -9,6 +9,7 @@ mod content;
 mod details;
 mod dialog;
 mod discarding;
+mod disk;
 mod keyboard;
 mod logs;
 mod menu;
@@ -295,6 +296,7 @@ impl Shell {
         self.settle_work(changed);
         if changed && self.nav.is_at_colima() {
             self.read_colima(cx);
+            self.read_disk(cx);
         }
         if self.is_connected() && !was_connected {
             // Their streams ended with the last connection.
@@ -439,10 +441,10 @@ impl Shell {
             // Another profile is read only after going there.
             stop.profile != profile
                 || match &stop.place {
-                    Place::List(Filter::All) | Place::Resources(_, Filter::All) | Place::Colima => {
-                        true
-                    }
-                    Place::List(Filter::Shared) => false,
+                    Place::List(Filter::All)
+                    | Place::Resources(_, Filter::All | Filter::Removable)
+                    | Place::Colima => true,
+                    Place::List(Filter::Shared | Filter::Removable) => false,
                     Place::Resources(_, filter) => owners.contains(filter),
                     Place::List(Filter::Project(name)) => projects.contains(&Some(name.clone())),
                     Place::List(Filter::NoProject) => projects.contains(&None),

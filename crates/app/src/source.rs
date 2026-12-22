@@ -4,9 +4,10 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, future::Future, io, path::PathBuf, pin::Pin};
 
 use engine::{
-    Action, Client, Confirmed, ContainerDetails, Engine, EngineError, InstallProgress, LogUpdate,
-    NewProfile, Outcome, Plan, ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview,
-    ProfilePlan, Progress, Reading, Resource, ResourceKind, Sizes, Snapshot, Target, Tools, Watch,
+    Action, Client, Confirmed, ContainerDetails, DiskUse, Engine, EngineError, InstallProgress,
+    LogUpdate, NewProfile, Outcome, Plan, ProfileChange, ProfileConfirmed, ProfileInfo,
+    ProfileOverview, ProfilePlan, Progress, Reading, Resource, ResourceKind, Sizes, Snapshot,
+    Target, Tools, Watch,
 };
 use futures_util::StreamExt;
 use tokio::{
@@ -31,7 +32,9 @@ pub trait Backend {
     fn plan_removal(&self, ids: Vec<String>) -> Answer<Plan>;
     fn remove(&self, ids: Vec<String>, token: String) -> Answer<Confirmed>;
     fn resources(&self, kind: ResourceKind) -> Answer<Vec<Resource>>;
-    /// By the name of the volume. Can take many seconds.
+    /// Can take many seconds, as the next one.
+    fn disk_use(&self) -> Answer<DiskUse>;
+    /// By the name of the volume.
     fn volume_sizes(&self) -> Answer<BTreeMap<String, u64>>;
     fn plan_resources(&self, kind: ResourceKind, ids: Vec<String>) -> Answer<Plan>;
     /// `typed` is what the user wrote, when the plan asks for a name.
@@ -201,6 +204,11 @@ impl Backend for Live {
     fn resources(&self, kind: ResourceKind) -> Answer<Vec<Resource>> {
         let engine = self.engine.clone();
         self.ask(async move |client: Client| engine.resources(&client, kind).await)
+    }
+
+    fn disk_use(&self) -> Answer<DiskUse> {
+        let engine = self.engine.clone();
+        self.ask(async move |client: Client| engine.disk_use(&client).await)
     }
 
     fn volume_sizes(&self) -> Answer<BTreeMap<String, u64>> {

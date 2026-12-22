@@ -32,3 +32,14 @@
 - Unit tests on a recorded reply, including shared layers, missing sizes (`-1` means unknown) and empty lists.
 - The rows add up to the total shown.
 - **Review** never lists a likely-data or unknown volume.
+
+## As built
+
+- `engine/src/disk.rs` makes the rows. `Engine::disk_use` reads Docker, both lists of 10 and the disk itself at the same time, and always anew. The sizes of volumes that it finds are kept for the Volumes list.
+- Docker counts some files twice, so its rows can be a little more than the disk has in use. **Other** is then 0, and the total is the sum of the rows.
+- An image whose shared size Docker does not say adds nothing to **can be removed**.
+- A volume without a size is counted, but its size ends up in **Other**.
+- When Linux is on the same disk, the **Other** row says so.
+- Only Docker with API 1.52 or later gives these sums. An older one gets "This version of Docker does not say what it uses", with what to do.
+- **Review** is a place of its own, so Back returns to it. It holds for one section only. `⌘K` has it too, and **Disk use of …** opens the page at this part.
+- `colimactl disk --json` leaves out the `other` part when the disk itself could not be read.

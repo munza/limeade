@@ -7,6 +7,7 @@ mod actions;
 mod client;
 mod colima;
 mod config;
+mod disk;
 mod docker;
 mod error;
 mod files;
@@ -44,6 +45,7 @@ pub use actions::{Action, Confirmed, Outcome, Plan, Target};
 pub use client::{Client, ContainerDetails, Secret, Variable};
 pub use colima::Profile;
 pub use config::{Config, ConfigChange, ConfigValue, change_config};
+pub use disk::{DiskPart, DiskRow, DiskUse};
 pub use error::{EngineError, ErrorCode};
 pub use follow::{Ended, LogUpdate};
 pub use group::{Group, Project};
@@ -297,6 +299,11 @@ impl Engine {
         client: &Client,
     ) -> Result<BTreeMap<String, u64>, EngineError> {
         self.rules.volume_sizes(client).await
+    }
+
+    /// What fills the profile's disk. Reads everything again, which can take many seconds.
+    pub async fn disk_use(&self, client: &Client) -> Result<DiskUse, EngineError> {
+        disk::read(&self.host(), &self.rules, client).await
     }
 
     /// What removing these would do. Fails for what is in use, and for data next to other items.

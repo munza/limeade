@@ -1060,3 +1060,72 @@ impl Text for Resources {
         table(style, &head, &rows)
     }
 }
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Disk {
+    disk_bytes: u64,
+    /// The sum of the parts.
+    used_bytes: u64,
+    /// The profile has no disk of its own for data, so `other` includes Linux.
+    includes_linux: bool,
+    stopped_containers: usize,
+    parts: Vec<DiskLine>,
+}
+
+#[derive(Debug, Serialize)]
+struct DiskLine {
+    /// `images`, `volumes`, `build_cache`, `containers` or `other`. The last one is left out when
+    /// the disk itself could not be read.
+    kind: &'static str,
+    size_bytes: u64,
+    count: Option<usize>,
+    /// What can be removed without typing a name, at least. Only for images and volumes.
+    removable_bytes: Option<u64>,
+}
+
+impl Disk {
+    pub(crate) fn new(disk: &engine::DiskUse) -> Self {
+        let line = |row: &engine::DiskRow| DiskLine {
+            kind: match row.part {
+                engine::DiskPart::Images => "images",
+                engine::DiskPart::Volumes => "volumes",
+                engine::DiskPart::BuildCache => "build_cache",
+                engine::DiskPart::Containers => "containers",
+                engine::DiskPart::Other => "other",
+            },
+            size_bytes: row.size,
+            count: (row.part != engine::DiskPart::Other).then_some(row.count),
+            removable_bytes: row.removable,
+        };
+        Self {
+            disk_bytes: disk.disk,
+            used_bytes: disk.total(),
+            includes_linux: disk.with_linux,
+            stopped_containers: disk.stopped_containers,
+            parts: disk.rows.iter().map(line).collect(),
+        }
+    }
+}
+
+impl Text for Disk {
+    fn text(&self, style: &Style) -> String {
+        let none = || "-".to_owned();
+        let rows: Vec<_> = self
+            .parts
+            .iter()
+            .map(|part| {
+                let count = part.count.map_or_else(none, |count| count.to_string());
+                vec![
+                    (Color::None, part.kind.replace('_', " ")),
+                    (Color::None, bytes(part.size_bytes)),
+                    (Color::None, count),
+                    (Color::None, part.removable_bytes.map_or_else(none, bytes)),
+                ]
+            })
+            .collect();
+        let mut text = table(style, &["KIND", "SIZE", "COUNT", "REMOVABLE"], &rows);
+        let (used, disk) = (bytes(self.used_bytes), bytes(self.disk_bytes));
+        text.push_str(&format!("\n{used} of {disk}\n"));
+        text
+    }
+}

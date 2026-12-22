@@ -347,6 +347,10 @@ async fn read(args: &Args, output: &Output) -> Result<Box<dyn Printable>, Engine
         Command::Networks(of) => {
             resources::run(&engine, profile, ResourceKind::Network, of, false, output).await?
         }
+        Command::Disk => {
+            let client = engine.connect(profile).await?;
+            Box::new(view::Disk::new(&engine.disk_use(&client).await?))
+        }
         Command::Profile(command) => profile::run(&engine, profile, command, output).await?,
         Command::Wait {
             container,

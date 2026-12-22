@@ -13,6 +13,7 @@ if [ -f "$dir/fails" ]; then cat "$dir/fails" >&2; exit 1; fi
 case "$1" in
   list) [ ! -f "$dir/list" ] || cat "$dir/list" ;;
   status) cat "$dir/status" ;;
+  ssh) cat "$dir/df" ;;
   version) echo "colima version 0.10.3" ;;
   start|stop|delete)
     echo "$*" >> "$dir/calls"
@@ -146,6 +147,13 @@ impl FakeColima {
 
     pub fn runtime(&self, profile: &str, runtime: &str) {
         self.list(profile, "Running", runtime);
+    }
+
+    /// What `df` says inside the virtual machine. Without it, `ssh` fails.
+    pub fn filled(&self, bytes: u64) {
+        let line = format!("/dev/vdb1 64424509440 {bytes} 1000 1% /var/lib/docker");
+        let title = "Filesystem 1B-blocks Used Available Use% Mounted on";
+        self.write("df", &format!("{title}\n{line}\n"));
     }
 
     /// Every call from now on ends with this text and exit code 1.

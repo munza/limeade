@@ -802,6 +802,44 @@ mod cli {
     }
 
     #[tokio::test]
+    async fn shows_what_fills_the_disk() {
+        let (colima, docker) = resources();
+        colima.filled(1_000_000);
+        let (code, answer) = json(&colima, &["disk"]).await;
+        assert_eq!(code, 0, "{answer}");
+        let data = &answer["data"];
+        let parts = data["parts"].as_array().unwrap();
+        let kinds: Vec<_> = parts.iter().map(|p| p["kind"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            ["images", "volumes", "build_cache", "containers", "other"]
+        );
+        let sum: u64 = parts
+            .iter()
+            .map(|p| p["size_bytes"].as_u64().unwrap())
+            .sum();
+        assert_eq!((data["used_bytes"].as_u64(), sum), (Some(sum), 1_000_000));
+        assert_eq!(parts[2]["size_bytes"], 300, "without what images share");
+        // The same volumes that `--removable` lists.
+        let (_, listed) = json(&colima, &["volumes", "--removable"]).await;
+        let count = listed["data"]["items"].as_array().unwrap().len();
+        assert!(count > 0);
+        assert_eq!(parts[1]["removable_bytes"], count * 5000);
+        let text = run(&colima, &["disk"]).await.stdout;
+        assert!(String::from_utf8(text).unwrap().contains("of 60.0 GB"));
+        assert!(docker.changes().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_disk_that_cannot_be_read_leaves_out_the_rest() {
+        let (colima, _docker) = resources();
+        let (code, answer) = json(&colima, &["disk"]).await;
+        assert_eq!(code, 0, "{answer}");
+        let parts = answer["data"]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 4);
+    }
+
+    #[tokio::test]
     async fn volumes_with_data_need_a_person() {
         let (colima, docker) = resources();
         for name in ["old_postgres", "cache"] {

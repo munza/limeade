@@ -17,6 +17,8 @@ pub enum Filter {
     NoProject,
     /// What several projects use. Never containers.
     Shared,
+    /// Only what can be removed in bulk, of every project. Never containers.
+    Removable,
 }
 
 impl Filter {
@@ -31,7 +33,7 @@ impl Filter {
             Self::All => true,
             Self::Project(name) => project == Some(name),
             Self::NoProject => project.is_none(),
-            Self::Shared => false,
+            Self::Shared | Self::Removable => false,
         }
     }
 
@@ -44,11 +46,11 @@ impl Filter {
         }
     }
 
-    /// The same for containers, which are never shared.
+    /// The same for containers, which are never shared or removed in bulk.
     #[must_use]
     pub fn for_containers(&self) -> Self {
         match self {
-            Self::Shared => Self::All,
+            Self::Shared | Self::Removable => Self::All,
             other => other.clone(),
         }
     }
@@ -233,6 +235,10 @@ impl Nav {
                 }
             }
         }
+        if open.section.is_none() {
+            // The list behind the tab is that of the containers again.
+            open.filter = open.filter.for_containers();
+        }
     }
 
     /// Whether Back would go anywhere. `exists` says if a place is still there.
@@ -409,6 +415,7 @@ mod tests {
         assert_eq!(nav.open().active.as_deref(), Some("a"));
         nav.back(ANY);
         assert_eq!(nav.active_tab().unwrap().id, "a");
+        assert_eq!(nav.open().filter, Filter::All, "containers are not shared");
     }
 
     #[test]

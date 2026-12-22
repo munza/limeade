@@ -29,7 +29,7 @@ A claim marked **Check first** was not tested. Test it before building on it.
 | 08  | [Tool check and setup](08-setup.md)                      | 5          | 07     | Built, not yet checked by hand |
 | 09  | [Settings](09-settings.md)                               | 5          | 02     | Done   |
 | 10  | [Volumes, images, networks](10-resources.md)             | 6          | 04     | Done   |
-| 11  | [Disk use](11-disk-use.md)                               | 6          | 07, 10 | Ready  |
+| 11  | [Disk use](11-disk-use.md)                               | 6          | 07, 10 | Done   |
 | 12  | [Compose and shell](12-compose-shell.md)                 | 7          | 04, 08 | Ready  |
 
 The table is in build order; the numbers are only names. Version 1 is 01 to 09 and 13. A TUI and agent workflows come later (`PLAN.md`, phases 9 and 10) and have no spec yet. Status is **Ready**, **In progress** or **Done**.

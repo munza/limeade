@@ -303,7 +303,7 @@ impl Shell {
         let tokens = Tokens::of(cx);
         let filter = &self.nav.open().filter;
         let project = match filter {
-            Filter::All | Filter::Shared => return None,
+            Filter::All | Filter::Shared | Filter::Removable => return None,
             _ => self
                 .projects
                 .iter()

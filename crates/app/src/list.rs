@@ -82,13 +82,16 @@ pub fn resource_items(
 ) -> Vec<Item> {
     let mut items = Vec::new();
     for owner in owners {
-        let all = *filter == Filter::All;
-        if !all && *filter != Filter::of(owner) {
+        let review = *filter == Filter::Removable;
+        let all = review || *filter == Filter::All;
+        let shown = |one: &&Resource| one.owner == *owner && (!review || one.status.in_bulk());
+        if !all && *filter != Filter::of(owner)
+            || review && !resources.iter().any(|one| shown(&one))
+        {
             continue;
         }
-        let owner = owner.clone();
-        let open = !all || !is_folded(&owner);
-        let inside = resources.iter().filter(|one| one.owner == owner && open);
+        let open = !all || !is_folded(owner);
+        let inside = resources.iter().filter(shown).filter(|_| open);
         let mut inside: Vec<_> = inside
             .map(|one| Item::Resource {
                 id: one.id.clone(),
@@ -98,6 +101,7 @@ pub fn resource_items(
         if let Some(Item::Resource { last, .. }) = inside.last_mut() {
             *last = true;
         }
+        let owner = owner.clone();
         items.push(if all {
             Item::Group { owner, open }
         } else {

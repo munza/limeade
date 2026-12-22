@@ -329,6 +329,46 @@ impl Shell {
         self.refresh(cx);
     }
 
+    pub(super) fn unfold_groups(&mut self, kind: ResourceKind) {
+        self.resources.folds.retain(|(other, _)| *other != kind);
+    }
+
+    /// Says that the list is not whole, with the way out.
+    pub(super) fn render_review(&self, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+        let kind = self.section()?;
+        if self.nav.open().filter != Filter::Removable {
+            return None;
+        }
+        let tokens = Tokens::of(cx);
+        let things = section_name(Some(kind)).to_lowercase();
+        Some(
+            div()
+                .id("review")
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(14.))
+                .py(px(8.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(tokens.line)
+                .bg(tokens.pane)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(format!("Only {things} that can be removed")),
+                )
+                .child(
+                    button("show-all", "Show all", true, cx).on_click(cx.listener(
+                        move |this, _, _, cx| this.go(Place::Resources(kind, Filter::All), cx),
+                    )),
+                )
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn is_group_folded(&self, owner: &Owner) -> bool {
         let kind = self.section();
         kind.is_some_and(|kind| self.resources.folds.contains(&(kind, owner.clone())))
@@ -358,7 +398,7 @@ impl Shell {
             (Some(Spot::Group(owner)), _) => Some(owner.clone()),
             (_, Some(resource)) => Some(resource.owner.clone()),
             _ => match filter {
-                Filter::All => None,
+                Filter::All | Filter::Removable => None,
                 Filter::Project(name) => Some(Owner::Project(name.clone())),
                 Filter::Shared => Some(Owner::Shared),
                 Filter::NoProject => Some(Owner::Nobody),
@@ -448,6 +488,10 @@ impl Shell {
                 ),
                 None => (format!("Reading {things}…"), String::new()),
             };
+        }
+        if self.nav.open().filter == Filter::Removable {
+            let title = format!("No {things} can be removed");
+            return (title, "All are in use, or may hold data.".into());
         }
         let place = match self.nav.open().filter {
             Filter::All => &self.snapshot.profile,

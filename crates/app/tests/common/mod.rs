@@ -16,16 +16,16 @@ use colima_gui::{
     source::{Answer, Backend, Source},
 };
 use engine::{
-    Action, Config, Confirmed, Container, ContainerDetails, ContainerState, Engine, EngineError,
-    ErrorCode, Group, Health, HostEnv, InstallProgress, LogLine, LogStream, LogUpdate, Loop, Mount,
-    MountKind, NewProfile, Outcome, Owner, Plan, Port, Profile, ProfileChange, ProfileConfirmed,
-    ProfileInfo, ProfileOverview, ProfilePlan, ProfileState, Progress, Reading, Resource,
-    ResourceKind, ResourceStatus, Secret, Sizes, Snapshot, Stats, Target, Tool, ToolState, Tools,
-    Variable, Volumes,
+    Action, Config, Confirmed, Container, ContainerDetails, ContainerState, DiskPart, DiskRow,
+    DiskUse, Engine, EngineError, ErrorCode, Group, Health, HostEnv, InstallProgress, LogLine,
+    LogStream, LogUpdate, Loop, Mount, MountKind, NewProfile, Outcome, Owner, Plan, Port, Profile,
+    ProfileChange, ProfileConfirmed, ProfileInfo, ProfileOverview, ProfilePlan, ProfileState,
+    Progress, Reading, Resource, ResourceKind, ResourceStatus, Secret, Sizes, Snapshot, Stats,
+    Target, Tool, ToolState, Tools, Variable, Volumes,
 };
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, Size, Task, WindowBounds,
-    WindowOptions,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, Pixels, PlatformInput, ScrollDelta,
+    ScrollEvent, Size, Task, Window, WindowBounds, WindowOptions, point, px,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::{mpsc, watch};
@@ -156,6 +156,17 @@ fn resources() -> BTreeMap<ResourceKind, Vec<Resource>> {
     .into()
 }
 
+/// Turns the wheel over the middle of the window, far enough to reach the end of a page.
+pub(crate) fn scroll_down(window: &mut Window, cx: &mut App) {
+    let size = window.viewport_size();
+    let event = ScrollEvent {
+        position: point(size.width * 0.6, size.height * 0.5),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        ..ScrollEvent::default()
+    };
+    window.dispatch_event(PlatformInput::Scroll(event), cx);
+}
+
 pub(crate) fn snapshot(containers: Vec<Container>) -> Snapshot {
     Snapshot {
         profile: "default".into(),
@@ -221,6 +232,8 @@ pub(crate) struct Fake {
     pub(crate) tools: Rc<RefCell<Tools>>,
     pub(crate) installing: Rc<RefCell<Vec<mpsc::Sender<InstallProgress>>>>,
     pub(crate) resources: Rc<RefCell<BTreeMap<ResourceKind, Vec<Resource>>>>,
+    /// How often the disk use was read.
+    pub(crate) counted: Rc<Cell<usize>>,
     /// How often the volumes were listed.
     pub(crate) listed: Rc<Cell<usize>>,
 }
@@ -244,6 +257,7 @@ impl Default for Fake {
             tools: Rc::new(RefCell::new(tools(&[], true))),
             installing: Rc::default(),
             resources: Rc::new(RefCell::new(resources())),
+            counted: Rc::default(),
             listed: Rc::default(),
         }
     }
@@ -349,6 +363,28 @@ impl Backend for Fake {
         }
         let found = self.resources.borrow().get(&kind).cloned();
         Box::pin(ready(Ok(found.unwrap_or_default())))
+    }
+
+    fn disk_use(&self) -> Answer<DiskUse> {
+        self.counted.set(self.counted.get() + 1);
+        let row = |part, megabytes: u64, count, removable: Option<u64>| DiskRow {
+            part,
+            size: megabytes << 20,
+            count,
+            removable: removable.map(|megabytes| megabytes << 20),
+        };
+        Box::pin(ready(Ok(DiskUse {
+            disk: 100 << 30,
+            rows: vec![
+                row(DiskPart::Images, 28_000, 2, Some(700)),
+                row(DiskPart::Volumes, 17_400, 7, Some(3700)),
+                row(DiskPart::BuildCache, 7000, 20, None),
+                row(DiskPart::Containers, 5000, 9, None),
+                row(DiskPart::Other, 1400, 0, None),
+            ],
+            stopped_containers: 4,
+            with_linux: false,
+        })))
     }
 
     fn volume_sizes(&self) -> Answer<BTreeMap<String, u64>> {

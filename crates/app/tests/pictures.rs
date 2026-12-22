@@ -31,7 +31,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 34] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 37] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -152,6 +152,7 @@ fn main() {
             &[
                 "Colima default, Running",
                 "Settings for default",
+                "down:",
                 "Delete default",
                 "Delete data too",
             ],
@@ -224,6 +225,27 @@ fn main() {
             1200.,
             false,
             &["Volumes", "packages is used by 2 containers"],
+        ),
+        (
+            "disk",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            &["key:cmd-k", "type:Disk use", "key:enter"],
+        ),
+        (
+            "disk-narrow",
+            WindowAppearance::Light,
+            700.,
+            false,
+            &["key:cmd-k", "type:Disk use", "key:enter"],
+        ),
+        (
+            "review",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &["key:cmd-k", "type:Disk use", "key:enter", "Review volumes"],
         ),
         ("setup", WindowAppearance::Dark, 1200., false, &[]),
         (
@@ -335,6 +357,8 @@ fn main() {
                     window.press(key, cx);
                 } else if let Some(text) = label.strip_prefix("type:") {
                     window.input(text, cx);
+                } else if *label == "down:" {
+                    common::scroll_down(window, cx);
                 } else {
                     let center = window.find_by_label(label).bounds().center();
                     window.drag(center, center, cx);

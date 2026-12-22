@@ -226,6 +226,7 @@ impl Shell {
                     .flex_col()
                     .gap(px(8.))
                     .children(self.render_project_panel(cx))
+                    .children(self.render_review(cx))
                     .child(if self.items.is_empty() {
                         self.render_empty(cx)
                     } else {

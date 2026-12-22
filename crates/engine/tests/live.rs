@@ -83,6 +83,19 @@ mod live {
 
     #[tokio::test]
     #[ignore = "needs a running Colima"]
+    async fn says_what_fills_the_disk() {
+        let engine = Engine::discover().unwrap();
+        let client = engine.connect("default").await.unwrap();
+        let disk = engine.disk_use(&client).await.unwrap();
+        assert_eq!(disk.rows.len(), 5, "the disk itself was read");
+        assert!(disk.disk > 0 && disk.total() > 0);
+        for row in &disk.rows {
+            assert!(row.removable.is_none_or(|removable| removable <= row.size));
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a running Colima"]
     async fn works_without_the_shells_environment() {
         let env = HostEnv {
             path: None,

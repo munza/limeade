@@ -25,8 +25,8 @@ mod window {
     use tokio::sync::watch;
 
     use crate::common::{
-        Fake, UNNAMED, container, containers, error, lines, open, reading, resource, snapshot,
-        tools,
+        Fake, UNNAMED, container, containers, error, lines, open, reading, resource, scroll_down,
+        snapshot, tools,
     };
 
     struct Opened<'a> {
@@ -368,6 +368,7 @@ mod window {
     fn deletes(app: &mut Opened<'_>) {
         app.click("Colima default, Running");
         app.click("Settings for default");
+        app.act(scroll_down);
         app.click("Delete default");
         assert!(app.shows("Delete default?"));
     }
@@ -1486,6 +1487,57 @@ mod window {
         app.click("Colima default, Running");
         app.click("sandbox, Stopped");
         assert!(!app.shows("shop-venv"));
+    }
+
+    #[gpui_kit::test]
+    fn disk_use_leads_to_what_can_go(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        app.press("cmd-k");
+        app.write("Disk use");
+        app.press("enter");
+        assert_eq!(app.here(), Place::Colima);
+        assert_eq!(app.fake.counted.get(), 1);
+        assert!(app.shows("Disk, 57.4 GB of 100 GB"));
+        assert!(app.shows("Containers, 4.8 GB, 9 containers, 4 stopped"));
+        app.click("Copy the command that clears the build cache");
+        let copied = app.copied();
+        assert_eq!(
+            copied.as_deref(),
+            Some("docker --context colima builder prune")
+        );
+        app.click("Refresh");
+        assert_eq!(app.fake.counted.get(), 2);
+
+        app.click("Review volumes");
+        assert_eq!(app.here(), volumes(Filter::Removable));
+        for name in ["shop-venv", "shop_node_modules", "fix_101-venv"] {
+            assert!(app.shows(name), "{name}");
+        }
+        for name in ["old_postgres", "shop_pgdata", "packages", &UNNAMED[..12]] {
+            assert!(!app.shows(name), "{name}");
+        }
+        assert!(!app.shows("No project volumes"), "nothing there can go");
+        app.press("cmd-3");
+        let images = Place::Resources(ResourceKind::Image, Filter::All);
+        assert_eq!(app.here(), images, "only for volumes");
+        app.press("cmd-[");
+        assert_eq!(app.here(), volumes(Filter::Removable));
+        app.click("Show all");
+        assert_eq!(app.here(), volumes(Filter::All));
+        assert!(app.shows("old_postgres"));
+        assert!(asked(&app).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_stopped_profile_shows_only_the_size_of_its_disk(cx: &mut TestAppContext) {
+        let mut app = Opened::new(Saved::default(), None, cx);
+        state(&mut app, "default", ProfileState::Stopped);
+        app.click("Settings");
+        assert!(app.shows("Disk, 100 GB"));
+        assert!(!app.shows("Refresh"));
+        assert_eq!(app.fake.counted.get(), 0);
+        state(&mut app, "default", ProfileState::Connected);
+        assert!(app.shows("Disk, 57.4 GB of 100 GB"), "read once it runs");
     }
 
     #[gpui_kit::test]

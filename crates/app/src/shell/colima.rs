@@ -1,14 +1,17 @@
 //! The page about the profile itself: its state, sizes and end.
 
+use std::cell::Cell;
+
 use engine::{EngineError, ProfileInfo, ProfileState, Sizes};
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, component::IconName, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, ScrollHandle,
+    StatefulInteractiveElement, Styled, component::IconName, div, prelude::FluentBuilder, px,
 };
 
 use super::{
     Shell,
     asking::Wanted,
+    disk::Disk,
     menu::GB,
     work::{heading, page, reason},
 };
@@ -27,6 +30,10 @@ pub(super) struct ColimaPage {
     pub(super) touched: bool,
     /// Why the sizes were not saved.
     error: Option<EngineError>,
+    pub(super) disk: Disk,
+    scroll: ScrollHandle,
+    /// The next time it is drawn, the disk comes into view.
+    pub(super) to_disk: Cell<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +175,11 @@ impl Shell {
                 wanted: Sizes::default(),
                 touched: false,
                 error: None,
+                disk: Disk::default(),
+                scroll: ScrollHandle::new(),
+                to_disk: Cell::default(),
             });
+            self.read_disk(cx);
         }
         let answer = self.source.backend.profile(&profile);
         cx.spawn(async move |this, cx| {
@@ -317,6 +328,9 @@ impl Shell {
             Some(Ok(info)) => self.render_settings(info, cx),
         };
         page("colima", title.clone(), &tokens)
+            .when_some(self.colima.as_ref(), |view, page| {
+                view.track_scroll(&page.scroll)
+            })
             .child(heading(title))
             .child(note(about, &tokens))
             .child(div().flex().gap(px(8.)).children(buttons))
@@ -397,6 +411,11 @@ impl Shell {
         ];
         parts.extend(page.error.as_ref().map(|error| reason(error, &tokens)));
         parts.extend(self.render_size_buttons(page, info, cx));
+        if page.to_disk.take() {
+            // After the title, the text and the buttons.
+            page.scroll.scroll_to_item(3 + parts.len());
+        }
+        parts.push(self.render_disk(&page.disk, info, cx));
         parts.push(
             div()
                 .pt(px(8.))

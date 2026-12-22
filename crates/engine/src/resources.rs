@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use tokio::sync::Mutex;
 
 use crate::{
-    Client, Confirmed, Container, EngineError, ErrorCode, Outcome, Plan, Target,
+    Client, Confirmed, Container, EngineError, ErrorCode, Outcome, Plan, Target, disk::Usage,
     docker::Connection, token::Token,
 };
 
@@ -187,6 +187,18 @@ impl Rules {
         };
         known.insert(client.profile.clone(), sizes);
         Ok(volumes)
+    }
+
+    /// Always read again, and kept for [`Rules::volume_sizes`].
+    pub(crate) async fn usage(&self, client: &Client) -> Result<Usage, EngineError> {
+        let mut known = self.sizes.lock().await;
+        let usage = client.connection.usage().await?;
+        let sizes = Sizes {
+            read_at: Instant::now(),
+            volumes: usage.volumes.clone(),
+        };
+        known.insert(client.profile.clone(), sizes);
+        Ok(usage)
     }
 
     fn resource(&self, kind: ResourceKind, raw: Raw, containers: &[Container]) -> Resource {
