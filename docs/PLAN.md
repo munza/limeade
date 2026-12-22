@@ -98,11 +98,11 @@ project_pattern = "^shop-wt-(?<ticket>.+)_[0-9a-f]{8}$"
 parent = "shop"
 ```
 
-Compose projects group by their `com.docker.compose.project` label. Patterns only nest a project under its `parent`, so no project's name is built into the code. The worktree folder comes from the container's bind mount.
+Compose projects group by their `com.docker.compose.project` label. Patterns only nest a project under its `parent`, so no project's name is built into the code. The worktree folder comes from the container's bind mount. Worktrees get the same actions as any project, including Compose up and down. A worktree's own teardown script is not offered.
 
 ## CLI and agents
 
-The program is `colimactl` (a working name). The full contract is in `docs/features/13-cli.md`.
+The program is `colimactl`, a name that may still change before the first release. The full contract is in `docs/features/13-cli.md`.
 
 - **It adds to `docker`, it does not copy it.** It has commands only where the engine knows more: projects and worktrees, loops, safe removal, disk use, profiles.
 - **Stable JSON:** `--json` gives a versioned result, errors have fixed codes, and the exit code tells failure from "needs confirmation".
@@ -165,8 +165,3 @@ Phases 1 to 5 make version 1. The CLI starts right after phase 1, and each later
 | A log or environment view shows secrets                     | Hide environment values until clicked; never write logs to disk     |
 | An agent sends what it reads to its model provider          | The CLI prints names of environment variables, never values; logs are limited by default, and the skill file warns that they may hold secrets |
 | The JSON output becomes a promise                           | Version number in every result; its own types, apart from the engine's |
-
-## Open questions
-
-1. What should the CLI be called? The plan assumes `colimactl`.
-2. Should worktree groups offer a teardown script, or only plain stop and start? The plan assumes plain stop and start, plus Compose down.
