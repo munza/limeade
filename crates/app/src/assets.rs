@@ -12,7 +12,7 @@ icon_assets!(
     [BrushCleaning, HardDrive, Layers, Mountain, Network, Trash]
 );
 
-/// The llama of the logo. Drawn in one color, which is for the caller.
+/// The stacked containers of the logo. Drawn in one color, which is for the caller.
 pub const MARK: &str = "limeade/mark.svg";
 const MARK_FILE: &[u8] = include_bytes!("../../../docs/design/logo/mark-white.svg");
 

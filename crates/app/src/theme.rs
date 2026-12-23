@@ -51,7 +51,7 @@ impl Tokens {
             hover: pick(0x1b_1e1e, 0xe2_e6e4),
             chosen: pick(0x21_2424, 0xe9_edeb),
             line: pick(0x26_2929, 0xda_dfdc),
-            brand: pick(0xc3_e34a, 0x1d_3528),
+            brand: pick(0xa9_ba72, 0x24_342b),
             focus: pick(0x5b_6260, 0x8d_9693),
             ink: pick(0xec_eeed, 0x17_1a19),
             ink2: pick(0xa0_a6a4, 0x56_5e5b),
