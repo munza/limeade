@@ -35,6 +35,9 @@ bundle folder profile:
     fi
     # For this Mac only. Giving it to others needs a certificate from Apple.
     /usr/bin/codesign --force --sign - "$app"
+    # Its files change inside the same folder, and macOS would go on showing the old icon.
+    touch "$app"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 
 # The Homebrew formula for a release, as `target/limeade.rb`: where the source is, and its archive
 formula homepage url archive:
