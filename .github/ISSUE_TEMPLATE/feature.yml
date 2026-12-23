@@ -1,0 +1,48 @@
+name: Feature request
+description: Suggest something Limeade should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Like an idea that's already here? Give it a 👍 instead of opening a new one. [What belongs here](https://github.com/munza/limeade/blob/main/CONTRIBUTING.md#what-belongs-here) says what fits.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - App
+        - Command line tool
+        - Installing
+        - Not sure, or several
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What does it help you do?
+      description: And how you do it today.
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Building it
+      options:
+        - label: I'd like to build this myself
+          required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: "I confirm that:"
+      options:
+        - label: I searched the open and closed issues, and this isn't one of them
+          required: true
+        - label: I checked this myself. If an AI tool helped, I've confirmed what it found and edited what it wrote ([AI tools](https://github.com/munza/limeade/blob/main/CODE_OF_CONDUCT.md#ai-tools))
+          required: true

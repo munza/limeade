@@ -143,3 +143,11 @@ The code is in `crates/`: `engine` talks to Docker and Colima and holds the safe
 2. Run `just release`. It packs the app as `target/Limeade-<version>.zip`, and points the formula and cask to the new version.
 3. Push the tag, and make a GitHub release of it with the zip.
 4. Commit and push the formula and cask last, so that they never point to something that is not there yet.
+
+## Contributing
+
+Bug reports, fixes and ideas are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and the [Code of Conduct](CODE_OF_CONDUCT.md). Report a vulnerability privately, as [SECURITY.md](SECURITY.md) says.
+
+## License
+
+[Apache-2.0](LICENSE). [NOTICE](NOTICE) lists what Limeade uses from others.

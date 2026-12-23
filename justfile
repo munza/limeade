@@ -57,7 +57,7 @@ release: app
     version=$(cargo pkgid -p limeade-app | sed 's/.*[#@]//')
     revision=$(git rev-parse --verify "v$version^{commit}")
     # The app was built from the files here, so they have to be those of the tag.
-    if ! git diff --quiet "$revision" -- Cargo.toml Cargo.lock crates docs/design/logo packaging; then
+    if ! git diff --quiet "$revision" -- Cargo.toml Cargo.lock crates docs/design/logo packaging LICENSE NOTICE; then
         echo "The files here are not those of v$version" >&2
         exit 1
     fi

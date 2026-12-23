@@ -4,6 +4,7 @@ class Limeade < Formula
   url "https://github.com/munza/limeade.git",
       tag:      "v0.1.0",
       revision: "b6cb6e87170c7d955fbeea34b5519c9c627031ef"
+  license "Apache-2.0"
 
   depends_on "rust" => :build
   depends_on arch: :arm64

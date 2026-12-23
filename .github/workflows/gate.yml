@@ -1,0 +1,37 @@
+# The same checks as `just gate` on a Mac of your own. The tests use fakes, so Colima is not needed.
+name: Gate
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["site/**", "**/*.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # Not from GitHub itself, so these two are pinned to a commit.
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cmd-format: nix develop -c {0}
+      - run: nix develop -c just gate
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: target/pictures
+          if-no-files-found: ignore

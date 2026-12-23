@@ -1,0 +1,60 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A vulnerability goes through [SECURITY.md](https://github.com/munza/limeade/blob/main/SECURITY.md), not here.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - App
+        - Command line tool
+        - Installing
+        - Not sure, or several
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Limeade (`limeade --version`, or the app's Get Info window in Finder), macOS, and Colima (`colima version`).
+      placeholder: Limeade 0.1.0, macOS 15.2, Colima 0.10.3
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots or output
+      description: A picture, or the error as text. Remove passwords, tokens and private names first; this is public.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: "I confirm that:"
+      options:
+        - label: I searched the open and closed issues, and this isn't one of them
+          required: true
+        - label: I checked this myself. If an AI tool helped, I've confirmed what it found and edited what it wrote ([AI tools](https://github.com/munza/limeade/blob/main/CODE_OF_CONDUCT.md#ai-tools))
+          required: true

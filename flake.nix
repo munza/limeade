@@ -23,7 +23,7 @@
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
-            ./Cargo.toml ./Cargo.lock ./crates ./docs/design/logo ./packaging
+            ./Cargo.toml ./Cargo.lock ./crates ./docs/design/logo ./packaging ./LICENSE ./NOTICE
           ];
         };
         cargoLock.lockFile = ./Cargo.lock;
@@ -51,6 +51,8 @@
         disallowedReferences = [ toolchain ];
         meta = {
           description = "Desktop app and command line tool for Colima";
+          homepage = "https://github.com/munza/limeade";
+          license = lib.licenses.asl20;
           mainProgram = "limeade";
           platforms = [ "aarch64-darwin" ];
         };

@@ -1,0 +1,26 @@
+name: Question
+description: Ask how to install, set up or use Limeade.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [README](https://github.com/munza/limeade#readme) covers installing, shortcuts, commands and settings. If it doesn't answer it, ask here.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - App
+        - Command line tool
+        - Installing
+        - Not sure, or several
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you're trying to do, and what you've tried.
+    validations:
+      required: true

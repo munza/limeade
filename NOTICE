@@ -1,0 +1,13 @@
+Limeade
+Copyright 2026 Tawsif Aqib
+
+The app is built with GPUI (https://github.com/zed-industries/gpui) and GPUI Kit
+(https://github.com/longbridge/gpui-kit), both licensed under the Apache License,
+Version 2.0.
+
+Its icons, other than Limeade's own logo, come from Lucide (https://lucide.dev)
+through GPUI Kit. They are licensed under the ISC License, and those that Lucide
+took from Feather under the MIT License.
+
+Limeade works with Colima (https://github.com/abiosoft/colima) and Docker. It is not
+part of either project, and includes no code of theirs.
