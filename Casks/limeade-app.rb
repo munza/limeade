@@ -1,6 +1,6 @@
 cask "limeade-app" do
   version "0.1.0"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "6b9ff074d72d400fdfdc3fcdbc37bbd1dc3050f0bcee0ffffedaf6060281c39e"
 
   url "https://github.com/munza/limeade/releases/download/v#{version}/Limeade-#{version}.zip"
   name "Limeade"

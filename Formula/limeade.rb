@@ -3,7 +3,7 @@ class Limeade < Formula
   homepage "https://github.com/munza/limeade"
   url "https://github.com/munza/limeade.git",
       tag:      "v0.1.0",
-      revision: "0000000000000000000000000000000000000000"
+      revision: "b6cb6e87170c7d955fbeea34b5519c9c627031ef"
 
   depends_on "rust" => :build
   depends_on arch: :arm64
