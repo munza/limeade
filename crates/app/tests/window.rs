@@ -328,10 +328,10 @@ mod window {
         });
         app.click("Colima default, Running");
         app.click("Settings for default");
-        app.click("More CPUs");
+        app.click("Less memory");
         app.click("Restart to apply");
         app.click("Restart default");
-        assert_eq!(asked(&app), ["default restart 4/9/-"]);
+        assert_eq!(asked(&app), ["default restart 3/8/-"]);
     }
 
     #[gpui_kit::test]
