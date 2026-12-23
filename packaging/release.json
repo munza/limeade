@@ -1,1 +1,5 @@
-{ "version": "0.1.1", "app": "", "cli": "" }
+{
+  "version": "0.1.1",
+  "app": "2162db525958338b3caa855aa689c4b17b0be62a324ad2e9c7a800d6ceec4bea",
+  "cli": "e0fedbc529deb9a96dd97562f9a758f84f8d977702cf9edae556971cb7eed3bb"
+}
