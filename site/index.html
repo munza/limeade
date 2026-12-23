@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limeade</title>
+<meta name="description" content="A Mac app and command line tool to see and manage what runs in Colima.">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#fff, #101211); --ink: light-dark(#24342b, #eef0ea); --soft: light-dark(#5d6961, #9fa8a1); --line: light-dark(#e2e6e0, #272c29); --field: light-dark(#f3f5ef, #181b19); --fill: light-dark(#24342b, #bccb8b); --on-fill: light-dark(#fff, #18211b) }
+* { box-sizing: border-box; min-width: 0 }
+html { scroll-behavior: smooth }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased }
+header, main, footer { max-width: 1080px; margin: 0 auto; padding-inline: 24px }
+header, footer { display: flex; align-items: center; gap: 24px; padding-block: 20px }
+header a:first-child { display: flex; align-items: center; gap: 8px; margin-right: auto; font-weight: 600; color: var(--ink) }
+a { color: inherit; text-underline-offset: 3px }
+header a, footer a { color: var(--soft); text-decoration: none }
+header a:hover, footer a:hover { color: var(--ink) }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px }
+.hero { padding-block: clamp(48px, 9vw, 104px) clamp(36px, 5vw, 56px); text-align: center }
+h1 { margin: 0 auto; font-size: clamp(36px, 6vw, 60px); line-height: 1.06; letter-spacing: -.03em; font-weight: 650; text-wrap: balance }
+h2 { margin: 0 0 8px; font-size: 26px; line-height: 1.2; letter-spacing: -.015em; font-weight: 620 }
+p { margin: 0; color: var(--soft); max-width: 60ch; text-wrap: pretty }
+.hero p { margin: 20px auto 28px; font-size: 19px; max-width: 46ch }
+.button { display: inline-block; padding: 11px 22px; border-radius: 10px; background: var(--fill); color: var(--on-fill); font-weight: 600; text-decoration: none }
+.button:hover { opacity: .88 }
+.hero small { display: block; margin-top: 14px; font-size: 14px; color: var(--soft) }
+img { display: block; max-width: 100%; height: auto }
+picture img { width: 100%; border: 1px solid var(--line); border-radius: 12px }
+section { padding-top: clamp(64px, 9vw, 112px) }
+section > picture { display: block; margin-top: 28px }
+section > p + pre { margin-top: 20px }
+h3 { margin: 28px 0 8px; font-size: 16px; font-weight: 600 }
+pre { margin: 0; padding: 16px 18px; overflow-x: auto; border-radius: 10px; background: var(--field); font: 14px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace }
+.note { margin-top: 12px; font-size: 15px }
+footer { margin-top: clamp(64px, 9vw, 112px); border-top: 1px solid var(--line); font-size: 15px; color: var(--soft) }
+footer span { margin-right: auto }
+@media (max-width: 600px) { header, footer { gap: 16px } footer { flex-wrap: wrap } footer span { width: 100% } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+</style>
+</head>
+<body>
+<header>
+  <a href="#"><img src="images/icon.svg" width="34" height="34" alt="">Limeade</a>
+  <a href="#install">Install</a>
+  <a href="https://github.com/munza/limeade">GitHub</a>
+</header>
+<main>
+  <div class="hero">
+    <h1>See what runs in Colima</h1>
+    <p>Limeade is a Mac app and command line tool for your containers, volumes, images and networks, sorted by project.</p>
+    <a class="button" href="#install">Install Limeade</a>
+    <small>For Macs with Apple silicon, macOS 14 or later</small>
+  </div>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/list-dark.webp">
+    <img src="images/list-light.webp" width="2400" height="1400" alt="Limeade with containers grouped by project. One restarts in a loop and one is unhealthy.">
+  </picture>
+
+  <section>
+    <h2>Find out why it stopped</h2>
+    <p>Logs, CPU, memory and details of a container share one tab. The log marks each restart, with the exit code and how long it ran.</p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="images/logs-dark.webp">
+      <img loading="lazy" src="images/logs-light.webp" width="2400" height="1400" alt="A container's tab with its log, charts of CPU and memory, and its details.">
+    </picture>
+  </section>
+
+  <section>
+    <h2>Clean up with care</h2>
+    <p>See what no container uses, and tick what can go. Volumes that look like a database are never selected for you.</p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="images/clean-dark.webp">
+      <img loading="lazy" src="images/clean-light.webp" width="2400" height="1400" alt="Choosing unused volumes to remove. The one that looks like a database is not ticked.">
+    </picture>
+  </section>
+
+  <section>
+    <h2>The same from the terminal</h2>
+    <p>For you, your scripts and AI agents. Every command can print JSON, and nothing is removed without a second, confirming step.</p>
+    <pre>limeade ps --problems         # only what loops, is unhealthy or failed
+limeade logs bookshop/api -f  # follow a log, through restarts
+limeade up bookshop           # Compose up, from any folder</pre>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <h3>Homebrew</h3>
+    <pre>brew tap munza/limeade https://github.com/munza/limeade
+brew install --cask munza/limeade/limeade-app  # the app
+brew install munza/limeade/limeade             # the command line tool</pre>
+    <p class="note">The app is not signed with an Apple certificate, so macOS blocks it the first time. Open it once, then choose Open Anyway in System Settings, Privacy &amp; Security.</p>
+    <h3>Nix</h3>
+    <pre>nix profile install github:munza/limeade</pre>
+    <p class="note">This installs both. The <a href="https://github.com/munza/limeade#with-a-nix-flake">README</a> shows how to add it to your own flake.</p>
+  </section>
+</main>
+<footer>
+  <span>Limeade works with <a href="https://github.com/abiosoft/colima">Colima</a> and is not part of it.</span>
+  <a href="https://github.com/munza/limeade/releases">Releases</a>
+  <a href="https://github.com/munza/limeade">GitHub</a>
+</footer>
+</body>
+</html>

@@ -8,6 +8,7 @@
 )]
 
 mod common;
+mod demo;
 
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -23,6 +24,9 @@ use tokio::sync::watch;
 
 use common::Fake;
 
+const DEMO_LOGS: &[&str] = &["bookshop-api-1", "Open logs"];
+const DEMO_CLEAN: &[&str] = &["Volumes", "Clean up volumes", "Select all volumes"];
+
 fn main() {
     // `cargo nextest` first asks which tests there are.
     if std::env::args().any(|argument| argument == "--list") {
@@ -33,7 +37,7 @@ fn main() {
     }
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("pictures");
     std::fs::create_dir_all(&folder).expect("the target folder can be written");
-    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 48] = [
+    let clicks: [(&str, WindowAppearance, f32, bool, &[&str]); 54] = [
         ("list-dark", WindowAppearance::Dark, 1200., false, &[]),
         ("list-light", WindowAppearance::Light, 1200., false, &[]),
         (
@@ -369,6 +373,43 @@ fn main() {
             false,
             &["key:cmd-,"],
         ),
+        // For the website.
+        ("demo-list-dark", WindowAppearance::Dark, 1200., false, &[]),
+        (
+            "demo-list-light",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            &[],
+        ),
+        (
+            "demo-logs-dark",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            DEMO_LOGS,
+        ),
+        (
+            "demo-logs-light",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            DEMO_LOGS,
+        ),
+        (
+            "demo-clean-dark",
+            WindowAppearance::Dark,
+            1200.,
+            false,
+            DEMO_CLEAN,
+        ),
+        (
+            "demo-clean-light",
+            WindowAppearance::Light,
+            1200.,
+            false,
+            DEMO_CLEAN,
+        ),
     ];
     for (name, appearance, width, hidden, clicks) in clicks {
         let mut cx = HeadlessAppContext::with_platform(
@@ -376,7 +417,12 @@ fn main() {
             Arc::new(limeade_app::assets::AppAssets),
             gpui_kit::platform::current_headless_renderer,
         );
-        let mut snapshot = common::snapshot(common::containers());
+        let is_demo = name.starts_with("demo-");
+        let mut snapshot = common::snapshot(if is_demo {
+            demo::containers()
+        } else {
+            common::containers()
+        });
         let missing: &[Tool] = match name {
             "setup" => &Tool::ALL,
             "setup-no-homebrew" => &[Tool::Colima, Tool::Docker],
@@ -393,6 +439,10 @@ fn main() {
             ..Saved::default()
         };
         let fake = Fake::default();
+        if is_demo {
+            fake.known.replace(demo::known());
+            fake.resources.replace(demo::resources());
+        }
         let mut known = common::known_project("old-shop");
         known.missing.clone_from(&known.compose.config_files);
         if name == "project-down" {
@@ -468,12 +518,16 @@ fn main() {
             for (ids, send) in fake.stats.borrow().iter() {
                 for id in ids {
                     let cpu = 12. + f64::from(second * 7 % 11);
-                    drop(send.try_send(common::reading(id, cpu, 210 + u64::from(second))));
+                    drop(send.try_send(if is_demo {
+                        demo::reading(id, second)
+                    } else {
+                        common::reading(id, cpu, 210 + u64::from(second))
+                    }));
                 }
             }
         }
         for (_, send) in fake.logs.borrow().iter() {
-            for update in log() {
+            for update in if is_demo { demo::log() } else { log() } {
                 send.try_send(Ok(update)).expect("the log is open");
             }
         }
