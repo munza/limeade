@@ -2,7 +2,7 @@
 
 **Goal:** see what fills the profile's disk, and get to what can be removed.
 
-**Design:** `DESIGN.md`, Disk use. In the mockup: `⌘K`, then "disk use".
+**Design:** `DESIGN.md`, Disk use.
 
 ## Behaviour
 

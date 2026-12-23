@@ -20,17 +20,27 @@ app: (bundle "release" "release")
 bundle folder profile:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build -p limeade-app --locked --profile {{profile}}
+    built=target
+    if [ {{profile}} = release ]; then
+        # Others get this one, and a program names the folders it was built in.
+        built=/private/tmp/limeade-release
+        export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+    fi
+    CARGO_TARGET_DIR=$built cargo build -p limeade-app --locked --profile {{profile}}
     version=$(cargo pkgid -p limeade-app | sed 's/.*[#@]//')
     app=target/{{folder}}/Limeade.app
     contents=$app/Contents
-    packaging/bundle.sh target/{{folder}}/limeade-app "$version" "$app"
+    packaging/bundle.sh "$built/{{folder}}/limeade-app" "$version" "$app"
     # Nix links its own copy of what macOS has too, and that copy can be cleaned up.
     /usr/bin/otool -L "$contents/MacOS/limeade-app" | awk '/\/nix\/store\/.*libiconv/ {print $1}' | while read -r library; do
         /usr/bin/install_name_tool -change "$library" /usr/lib/libiconv.2.dylib "$contents/MacOS/limeade-app" 2>/dev/null
     done
     if /usr/bin/otool -L "$contents/MacOS/limeade-app" | grep /nix/store; then
         echo "The app still needs these files of Nix" >&2
+        exit 1
+    fi
+    if [ {{profile}} = release ] && LC_ALL=C grep -q "$HOME" "$contents/MacOS/limeade-app"; then
+        echo "The app names folders of this Mac" >&2
         exit 1
     fi
     # For this Mac only. Giving it to others needs a certificate from Apple.

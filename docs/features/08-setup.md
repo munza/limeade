@@ -2,7 +2,7 @@
 
 **Goal:** say which tools are missing, what each is for, and how to install it.
 
-**Design:** `DESIGN.md`, First run and failures. In the mockup: `⌘K`, then "nothing installed", "no Homebrew" or "Compose missing".
+**Design:** `DESIGN.md`, First run and failures.
 
 ## Tools
 

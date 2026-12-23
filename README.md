@@ -42,12 +42,6 @@ nix run github:munza/limeade -- ps
 
 This installs `limeade`, `limeade-app`, which opens the app from a terminal, and `Applications/Limeade.app`. The first install builds from source, which takes some minutes.
 
-While this repository is private, Nix needs a GitHub token that can read it, in `~/.config/nix/nix.conf`:
-
-```
-access-tokens = github.com/munza/limeade=<token>
-```
-
 ### With Homebrew
 
 ```sh
@@ -57,8 +51,6 @@ brew install --cask munza/limeade/limeade-app  # the app
 ```
 
 The tool is built from source. The app is ready to use and needs macOS 14 or later. It is not signed with an Apple certificate, so macOS blocks it the first time: open it once, then choose **Open Anyway** in System Settings, Privacy & Security.
-
-The cask downloads from this repository's releases, which only works once the repository is public.
 
 ### From a checkout
 

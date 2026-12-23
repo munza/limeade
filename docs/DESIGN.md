@@ -2,8 +2,6 @@
 
 What to build, feature by feature, is in `docs/features/README.md`. This file covers how it looks and behaves as a whole.
 
-The working mockup is `docs/design/mockup.html`. Open it in a browser. Its names and numbers are samples.
-
 ## Structure
 
 | Level       | What it is                                                         | Borrowed from          |
@@ -51,7 +49,6 @@ The working mockup is `docs/design/mockup.html`. Open it in a browser. Its names
 - **A container does not start:** the row says **Did not start** and the details sidebar gives the reason. After a group start, the message names those that failed.
 - **No containers yet:** the list shows the command that starts a project in this profile.
 
-`⌘K` lists these states in the mockup, under "States, in this mockup only". `sandbox` also fails its first start.
 
 ## Compose
 
@@ -152,5 +149,3 @@ Everything works without a mouse. `⌘/` shows this list in the app, tooltips an
 - `⌘1` to `⌘4` always open the section's list. Pressed again there, they go to All projects.
 - With the details sidebar open, moving through the list updates it.
 - Focus stays in place when the view updates, and returns to where it was when a dialog closes.
-
-A browser keeps some of these for itself, so not all of them work in the mockup.

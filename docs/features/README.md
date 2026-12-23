@@ -5,12 +5,12 @@ One spec per feature, each small enough to plan and build in one session. `crate
 ## For the agent that picks one up
 
 1. Take the first feature below that is **Ready** and whose dependencies are **Done**.
-2. Read `CLAUDE.md`, `docs/PLAN.md`, the spec, and the parts of `docs/DESIGN.md` it names. Open `docs/design/mockup.html` in a browser and try the feature there. `⌘K`, then "show", opens the failure states.
+2. Read `CLAUDE.md`, `docs/PLAN.md`, the spec, and the parts of `docs/DESIGN.md` it names.
 3. Write a short plan: types, commands, files, tests. Get it approved before writing code.
 4. Build the engine part with its tests first, then its CLI commands, then the UI. Logic that a TUI would also need goes in `engine`, not in `app`.
 5. Finish when every acceptance point holds and `just gate` passes. Set the status here to **Done** in the same commit.
 
-If documents disagree: `CLAUDE.md`, then the safety rules in `PLAN.md`, then the spec, then `DESIGN.md`, then the mockup. Fix the one that is wrong. The mockup's names, numbers, timings and log lines are samples.
+If documents disagree: `CLAUDE.md`, then the safety rules in `PLAN.md`, then the spec, then `DESIGN.md`. Fix the one that is wrong.
 
 A claim marked **Check first** was not tested. Test it before building on it.
 

@@ -1682,7 +1682,11 @@ mod window {
             app.click(&format!("Clean up {}", section));
             assert!(app.shows(&format!("Clean up {safe}")), "{safe}");
             assert!(!app.shows(&format!("Clean up {never}")), "{never}");
-            for other in ["container shop / admin", "volume shop-venv", "image tools:1"] {
+            for other in [
+                "container shop / admin",
+                "volume shop-venv",
+                "image tools:1",
+            ] {
                 let shown = app.shows(&format!("Clean up {other}"));
                 assert_eq!(shown, other == safe, "{other} in {section}");
             }
