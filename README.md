@@ -40,7 +40,7 @@ nix profile install github:munza/limeade
 nix run github:munza/limeade -- ps
 ```
 
-This installs `limeade`, `limeade-app`, which opens the app from a terminal, and `Applications/Limeade.app`. The first install builds from source, which takes some minutes.
+This installs `limeade`, `limeade-app`, which opens the app from a terminal, and `Applications/Limeade.app`. Both programs are downloaded ready to use from the newest release. To build them from source instead, use the package `source`, such as `nix profile install github:munza/limeade#source`.
 
 ### With Homebrew
 
@@ -50,7 +50,7 @@ brew install munza/limeade/limeade             # the command line tool
 brew install --cask munza/limeade/limeade-app  # the app
 ```
 
-The tool is built from source. The app is ready to use and needs macOS 14 or later. It is not signed with an Apple certificate, so macOS blocks it the first time: open it once, then choose **Open Anyway** in System Settings, Privacy & Security.
+Both are downloaded ready to use, and need macOS 14 or later. The app is not signed with an Apple certificate, so macOS blocks it the first time: open it once, then choose **Open Anyway** in System Settings, Privacy & Security.
 
 ### From a checkout
 
@@ -140,9 +140,9 @@ The code is in `crates/`: `engine` talks to Docker and Colima and holds the safe
 `Formula/limeade.rb` and `Casks/limeade-app.rb` make this repository a Homebrew tap.
 
 1. Set the version in `Cargo.toml`, commit, and tag it, such as `git tag v0.1.0`.
-2. Run `just release`. It packs the app as `target/Limeade-<version>.zip`, and points the formula and cask to the new version.
-3. Push the tag, and make a GitHub release of it with the zip.
-4. Commit and push the formula and cask last, so that they never point to something that is not there yet.
+2. Run `just release`. It packs the app and the command line tool in `target/`, and points Homebrew and Nix to the new version.
+3. Push the tag, and make a GitHub release of it with both files.
+4. Commit and push the formula, the cask and `packaging/release.json` last, so that they never point to something that is not there yet.
 
 ## Contributing
 

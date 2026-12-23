@@ -1,0 +1,18 @@
+# For `cargo about`, which collects the licenses of the libraries in the programs.
+# `deny.toml` decides what is allowed; this list only has to match it.
+targets = ["aarch64-apple-darwin"]
+accepted = [
+  "Apache-2.0",
+  "MIT",
+  "0BSD",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }
