@@ -1,11 +1,10 @@
 # PRs are squash-merged, so the title becomes the commit on main. This checks it
 # reads `type(scope): what it does`, as CONTRIBUTING.md asks.
-# pull_request_target so it also runs for forks without a maintainer's approval;
-# safe, as it only reads the title: no checkout, no code from the PR.
+# Not pull_request_target: GitHub blocks that in public repositories.
 name: PR title
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:
