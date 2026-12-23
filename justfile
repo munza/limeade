@@ -31,43 +31,57 @@ bundle folder profile:
     app=target/{{folder}}/Limeade.app
     contents=$app/Contents
     packaging/bundle.sh "$built/{{folder}}/limeade-app" "$version" "$app"
-    # Nix links its own copy of what macOS has too, and that copy can be cleaned up.
-    /usr/bin/otool -L "$contents/MacOS/limeade-app" | awk '/\/nix\/store\/.*libiconv/ {print $1}' | while read -r library; do
-        /usr/bin/install_name_tool -change "$library" /usr/lib/libiconv.2.dylib "$contents/MacOS/limeade-app" 2>/dev/null
-    done
-    if /usr/bin/otool -L "$contents/MacOS/limeade-app" | grep /nix/store; then
-        echo "The app still needs these files of Nix" >&2
-        exit 1
+    packaging/unlink-nix.sh "$contents/MacOS/limeade-app"
+    if [ {{profile}} = release ]; then
+        packaging/licenses.sh "$contents/Resources/THIRD-PARTY-LICENSES.txt"
+        if LC_ALL=C grep -rq "$HOME" "$contents"; then
+            echo "The app names folders of this Mac" >&2
+            exit 1
+        fi
     fi
-    if [ {{profile}} = release ] && LC_ALL=C grep -q "$HOME" "$contents/MacOS/limeade-app"; then
-        echo "The app names folders of this Mac" >&2
-        exit 1
-    fi
-    # For this Mac only. Giving it to others needs a certificate from Apple.
+    # Without a certificate from Apple, so macOS asks before it opens a downloaded one.
     /usr/bin/codesign --force --sign - "$app"
     # Its files change inside the same folder, and macOS would go on showing the old icon.
     touch "$app"
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 
-# Pack the app for the release of the version in `Cargo.toml`, and point the Homebrew files to it.
-# Tag it first, such as `git tag v0.1.0`
+# Pack both programs for the release of the version in `Cargo.toml`, and point Homebrew and Nix to
+# them. Tag it first, such as `git tag v0.1.0`
 release: app
     #!/usr/bin/env bash
     set -euo pipefail
     version=$(cargo pkgid -p limeade-app | sed 's/.*[#@]//')
     revision=$(git rev-parse --verify "v$version^{commit}")
-    # The app was built from the files here, so they have to be those of the tag.
-    if ! git diff --quiet "$revision" -- Cargo.toml Cargo.lock crates docs/design/logo packaging LICENSE NOTICE; then
+    # The programs are built from the files here, so they have to be those of the tag.
+    if ! git diff --quiet "$revision" -- Cargo.toml Cargo.lock crates docs/design/logo packaging LICENSE NOTICE ':!packaging/release.json'; then
         echo "The files here are not those of v$version" >&2
         exit 1
     fi
-    zip=target/Limeade-$version.zip
-    rm -f "$zip"
-    /usr/bin/ditto -c -k --norsrc --noextattr --keepParent target/release/Limeade.app "$zip"
-    sum=$(/usr/bin/shasum -a 256 "$zip" | cut -d ' ' -f 1)
-    sed -i -e "s/tag: .*\"v.*\"/tag:      \"v$version\"/" -e "s/revision: \".*\"/revision: \"$revision\"/" Formula/limeade.rb
-    sed -i -e "s/^  version \".*\"/  version \"$version\"/" -e "s/^  sha256 \".*\"/  sha256 \"$sum\"/" Casks/limeade-app.rb
-    echo "$zip"
+    built=/private/tmp/limeade-release
+    CARGO_TARGET_DIR=$built RUSTFLAGS="--remap-path-prefix=$HOME=/build" cargo build -p limeade --locked --release
+    folder=target/release/limeade-$version
+    rm -rf "$folder"
+    mkdir -p "$folder"
+    cp "$built/release/limeade" LICENSE NOTICE target/release/Limeade.app/Contents/Resources/THIRD-PARTY-LICENSES.txt "$folder/"
+    packaging/unlink-nix.sh "$folder/limeade"
+    /usr/bin/codesign --force --sign - "$folder/limeade"
+    if LC_ALL=C grep -rq "$HOME" "$folder"; then
+        echo "The command line tool names folders of this Mac" >&2
+        exit 1
+    fi
+    cli=target/limeade-$version-aarch64-apple-darwin.tar.gz
+    app=target/Limeade-$version.zip
+    rm -f "$cli" "$app"
+    # Without the name of the user who packs it, which tar would keep.
+    COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel -czf "$cli" -C target/release "limeade-$version"
+    /usr/bin/ditto -c -k --norsrc --noextattr --keepParent target/release/Limeade.app "$app"
+    cli_sum=$(/usr/bin/shasum -a 256 "$cli" | cut -d ' ' -f 1)
+    app_sum=$(/usr/bin/shasum -a 256 "$app" | cut -d ' ' -f 1)
+    sed -i -e "s|download/v.*\.tar\.gz|download/v$version/$(basename "$cli")|" -e "s/^  sha256 \".*\"/  sha256 \"$cli_sum\"/" Formula/limeade.rb
+    sed -i -e "s/^  version \".*\"/  version \"$version\"/" -e "s/^  sha256 \".*\"/  sha256 \"$app_sum\"/" Casks/limeade-app.rb
+    printf '{\n  "version": "%s",\n  "app": "%s",\n  "cli": "%s"\n}\n' "$version" "$app_sum" "$cli_sum" > packaging/release.json
+    echo "$app"
+    echo "$cli"
 
 fix:
     cargo fmt --all
