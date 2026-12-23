@@ -23,7 +23,7 @@
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
-            ./Cargo.toml ./Cargo.lock ./crates ./docs/design/logo ./packaging/bundle.sh
+            ./Cargo.toml ./Cargo.lock ./crates ./docs/design/logo ./packaging
           ];
         };
         cargoLock.lockFile = ./Cargo.lock;
@@ -40,10 +40,7 @@
         postInstall = ''
           app=$out/Applications/Limeade.app
           sh packaging/bundle.sh $out/bin/limeade-app $version $app
-          # Not a link: macOS finds the icon and the name from the real path of the program.
-          rm $out/bin/limeade-app
-          printf '#!/bin/sh\nexec "%s" "$@"\n' $app/Contents/MacOS/limeade-app > $out/bin/limeade-app
-          chmod +x $out/bin/limeade-app
+          ln -sf $app/Contents/Resources/limeade-app $out/bin/limeade-app
         '';
         nativeBuildInputs = with pkgs; [ removeReferencesTo rcodesign ];
         # Messages of the standard library name its source, and that would install the compiler too.

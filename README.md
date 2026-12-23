@@ -48,6 +48,18 @@ While this repository is private, Nix needs a GitHub token that can read it, in 
 access-tokens = github.com/munza/limeade=<token>
 ```
 
+### With Homebrew
+
+```sh
+brew tap munza/limeade https://github.com/munza/limeade
+brew install munza/limeade/limeade             # the command line tool
+brew install --cask munza/limeade/limeade-app  # the app
+```
+
+The tool is built from source. The app is ready to use and needs macOS 14 or later. It is not signed with an Apple certificate, so macOS blocks it the first time: open it once, then choose **Open Anyway** in System Settings, Privacy & Security.
+
+The cask downloads from this repository's releases, which only works once the repository is public.
+
 ### From a checkout
 
 ```sh
@@ -58,8 +70,6 @@ open target/release/Limeade.app
 ```
 
 To keep it, copy `Limeade.app` to Applications.
-
-Homebrew is not available yet. See [Release](#release).
 
 ## Use the app
 
@@ -135,10 +145,9 @@ The code is in `crates/`: `engine` talks to Docker and Colima and holds the safe
 
 ### Release
 
-`packaging/limeade.rb` is a template for a Homebrew formula that builds from source. It needs a public address for the source:
+`Formula/limeade.rb` and `Casks/limeade-app.rb` make this repository a Homebrew tap.
 
-1. Tag the version in `Cargo.toml`, push the tag, and download its source archive.
-2. Run `just formula <homepage> <url of the archive> <the downloaded archive>`.
-3. Copy `target/limeade.rb` to `Formula/limeade.rb` in a repository named `homebrew-<tap>`.
-
-Then `brew install <owner>/<tap>/limeade` works.
+1. Set the version in `Cargo.toml`, commit, and tag it, such as `git tag v0.1.0`.
+2. Run `just release`. It packs the app as `target/Limeade-<version>.zip`, and points the formula and cask to the new version.
+3. Push the tag, and make a GitHub release of it with the zip.
+4. Commit and push the formula and cask last, so that they never point to something that is not there yet.
